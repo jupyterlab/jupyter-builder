@@ -21,9 +21,11 @@ pytestmark = pytest.mark.slow
 # Ceilings for the watch tests; polling returns as soon as the condition holds.
 WATCH_INITIAL_BUILD_TIMEOUT = 300
 WATCH_REBUILD_TIMEOUT = 180
+WATCH_POLL_INTERVAL = 0.2
+REQUIRED_STABLE_POLLS = 2
 
 
-def wait_for(condition, timeout, interval=2):
+def wait_for(condition, timeout, interval=0.2):
     """Poll `condition` until it is truthy or `timeout` seconds have elapsed."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -296,19 +298,22 @@ def stop_process_tree(process):
         process.wait()
 
 
-def assert_watch_rebuilds(extension_folder):
-    """Start `jupyter-builder watch` and check that a source change rebuilds."""
-    # Path to the TypeScript file to change
-    index_ts_path = extension_folder / "src/index.ts"
+def _static_contains_token(directory, token):
+    """Return whether any JS bundle in `directory` contains `token`."""
+    return any(
+        token in js_file.read_text(encoding="utf-8", errors="ignore")
+        for js_file in Path(directory).glob("*.js")
+    )
 
+
+def assert_watch_rebuilds(extension_folder):
+    """Start `jupyter-builder watch` and verify that a rebuilt change reaches `static/`."""
+    index_ts_path = extension_folder / "src/index.ts"
     static_dir = extension_folder / "myextension/labextension/static"
 
-    # Ensure the TypeScript file exists
     assert index_ts_path.exists(), f"File {index_ts_path} does not exist!"
 
-    # List filenames in static directory before change
     initial_files = list_files_in_static(static_dir)
-
     is_windows = platform.system() == "Windows"
 
     # Start in a new process group/session so the whole tree can be stopped.
@@ -320,37 +325,67 @@ def assert_watch_rebuilds(extension_folder):
     )
 
     try:
-        # Wait until the watch process is running and its initial build has
-        # landed in the static directory, so that the comment below is only
-        # added after watching has started.
-        wait_for(
-            lambda: (
-                watch_process.poll() is not None
-                or list_files_in_static(static_dir) != initial_files
-            ),
+        # Wait until the watch process is running and its initial build has both
+        # written a remoteEntry bundle and settled across consecutive polls so we
+        # don't snapshot mid-emit (e.g. style.js landing before remoteEntry).
+        previous_files = None
+        stable_polls = 0
+
+        def _initial_build_settled():
+            nonlocal previous_files, stable_polls
+            if watch_process.poll() is not None:
+                return True
+            current_files = list_files_in_static(static_dir)
+            has_bundle = "style.js" in current_files and any(
+                name.startswith("remoteEntry.") for name in current_files
+            )
+            if not has_bundle or current_files == initial_files:
+                previous_files = None
+                stable_polls = 0
+                return False
+            if current_files == previous_files:
+                stable_polls += 1
+            else:
+                previous_files = current_files
+                stable_polls = 0
+            return stable_polls >= REQUIRED_STABLE_POLLS
+
+        initial_ready = wait_for(
+            _initial_build_settled,
             timeout=WATCH_INITIAL_BUILD_TIMEOUT,
+            interval=WATCH_POLL_INTERVAL,
         )
         assert watch_process.poll() is None, "Watch process exited before the initial build!"
+        assert initial_ready, "Initial watch build did not stabilize before timeout!"
         files_after_initial_build = list_files_in_static(static_dir)
 
-        # Add a comment to the TypeScript file to trigger watch
-        with index_ts_path.open("a") as f:
-            f.write("// Test comment to trigger watch\n")
+        # Modify `src/index.ts` with a runtime token and compile `lib/` so the
+        # watcher detects a real bundle update regardless of source-map state.
+        marker = "jupyter-builder-watch-rebuild-marker"
+        with index_ts_path.open("a", encoding="utf-8") as f:
+            f.write(f"\nconsole.info({marker!r});\n")
+        run(["jlpm", "run", "build:lib:prod"], cwd=extension_folder, check=True)
 
-        # Wait for the watch process to detect the change and rebuild. On
-        # timeout, fall through: the assertion below decides the outcome.
-        wait_for(
-            lambda: list_files_in_static(static_dir) != files_after_initial_build,
+        rebuilt = wait_for(
+            lambda: (
+                watch_process.poll() is not None
+                or (
+                    list_files_in_static(static_dir) != files_after_initial_build
+                    and _static_contains_token(static_dir, marker)
+                )
+            ),
             timeout=WATCH_REBUILD_TIMEOUT,
+            interval=WATCH_POLL_INTERVAL,
         )
+        assert watch_process.poll() is None, "Watch process exited while waiting for rebuild!"
 
-        # List filenames in static directory after change
         final_files = list_files_in_static(static_dir)
-
-        # Compare the initial and final file lists
-        assert initial_files != final_files, (
-            " No changes detected in the static directory."
-            "Watch process may not have triggered correctly!"
+        assert rebuilt, "Watch process timed out before rebuilding updated extension source!"
+        assert final_files != files_after_initial_build, (
+            "No rebuild detected in static directory after updating extension source!"
+        )
+        assert _static_contains_token(static_dir, marker), (
+            f"Rebuilt static bundle did not include {marker!r}!"
         )
 
     finally:
@@ -358,13 +393,13 @@ def assert_watch_rebuilds(extension_folder):
 
 
 @pytest.mark.usefixtures("clean_watch_install")
-def test_watch_functionality(extension_folder):
-    assert_watch_rebuilds(extension_folder)
+def test_watch_functionality(watch_extension_folder):
+    assert_watch_rebuilds(watch_extension_folder)
 
 
 @pytest.mark.usefixtures("clean_watch_install")
-def test_watch_functionality_jupyterlab_builder(jupyterlab_builder_extension_folder):
-    assert_watch_rebuilds(jupyterlab_builder_extension_folder)
+def test_watch_functionality_jupyterlab_builder(watch_jupyterlab_builder_extension_folder):
+    assert_watch_rebuilds(watch_jupyterlab_builder_extension_folder)
 
 
 def _seed_core_meta_cache(version, builder_range):
