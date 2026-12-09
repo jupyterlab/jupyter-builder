@@ -50,6 +50,8 @@ jlpm install
 jlpm build
 ```
 
+`jlpm dedupe --strategy fewerHighest` locks fewer versions of each package than `yarn dedupe`, as the `fewerHighest` strategy of [yarn-berry-deduplicate](https://www.npmjs.com/package/yarn-berry-deduplicate) does. It keeps the versions that satisfy the most ranges and gives each range the highest of them that satisfies it, so a range can move to a lower version that another range already uses. It takes the options of `yarn dedupe`, such as `--check`, but no package patterns.
+
 ## Advanced
 
 ### CLI flags

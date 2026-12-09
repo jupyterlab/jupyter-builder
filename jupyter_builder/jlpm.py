@@ -11,8 +11,11 @@ import sys
 from pathlib import Path
 from shutil import which
 
+from ._dedupe import keep_fewer_versions
+
 HERE = str(Path(__file__).resolve().parent)
 YARN_PATH = str(Path(__file__).resolve().parent / "yarn.js")
+FEWER_HIGHEST = "fewerHighest"
 
 
 def _which_node_js(env: dict[str, str] | None = None) -> str:
@@ -63,10 +66,79 @@ def _execvp_node(argv: list[str]) -> None:
         os.execvp(cmd, argv)  # noqa: S606
 
 
+def _split_strategy(args: list[str]) -> tuple[str | None, list[str]]:
+    """Take the ``--strategy`` option out of the arguments of ``yarn dedupe``."""
+    strategy = None
+    rest = []
+    args_iter = iter(args)
+    for arg in args_iter:
+        if arg in {"-s", "--strategy"}:
+            strategy = next(args_iter, None)
+        elif arg.startswith("--strategy="):
+            strategy = arg.removeprefix("--strategy=")
+        else:
+            rest.append(arg)
+    return strategy, rest
+
+
+def _has_patterns(args: list[str]) -> bool:
+    """Return whether the arguments of ``yarn dedupe`` include package patterns."""
+    previous = ""
+    for arg in args:
+        # `--mode` is the only option left that takes a separate value.
+        if not arg.startswith("-") and previous != "--mode":
+            return True
+        previous = arg
+    return False
+
+
+def _find_lockfile(start: Path) -> Path | None:
+    """Find the lockfile of the project, as Yarn does."""
+    for folder in (start, *start.parents):
+        lockfile = folder / "yarn.lock"
+        if lockfile.is_file():
+            return lockfile
+    return None
+
+
+def _dedupe_fewer_highest(args: list[str]) -> int:
+    """Run ``yarn dedupe`` and keep fewer versions until neither changes the lockfile.
+
+    With ``--check``, return 1 when either step would change the lockfile.
+    """
+    if _has_patterns(args):
+        sys.stderr.write(f"jlpm: dedupe --strategy {FEWER_HIGHEST} takes no patterns\n")
+        return 1
+    check = "-c" in args or "--check" in args
+    node = _which_node_js()
+    while True:
+        code = subprocess.run([node, YARN_PATH, "dedupe", *args], check=False).returncode  # noqa: S603
+        lockfile = _find_lockfile(Path.cwd())
+        if code != 0 or lockfile is None:
+            return code
+        text, moves = keep_fewer_versions(lockfile.read_text(encoding="utf-8"))
+        sys.stdout.writelines(f"{move}\n" for move in moves)
+        # Print before the output of the next Yarn process.
+        sys.stdout.flush()
+        if not moves:
+            return 0
+        if check:
+            return 1
+        lockfile.write_text(text, encoding="utf-8", newline="\n")
+
+
 def main(argv: list[str] | None = None) -> None:
     """Run node and return the result."""
     # Make sure node is available.
     argv = argv or sys.argv[1:]
     # Disable Yarn telemetry by default for jlpm
     os.environ.setdefault("YARN_ENABLE_TELEMETRY", "0")
+    if argv[:1] == ["dedupe"]:
+        strategy, dedupe_args = _split_strategy(argv[1:])
+        if strategy == FEWER_HIGHEST:
+            sys.exit(_dedupe_fewer_highest(dedupe_args))
     _execvp_node(["node", YARN_PATH, *argv])
+
+
+if __name__ == "__main__":
+    main()
