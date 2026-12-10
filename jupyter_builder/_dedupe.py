@@ -34,18 +34,20 @@ class _Entry:
 
 @dataclass(eq=False)
 class _LockedVersion:
-    """A locked version of an npm package and the ranges that resolve to it."""
+    """A locked version of an npm package and the descriptors that resolve to it."""
 
     entry: _Entry
     version: str
-    ranges: list[str]
+    # The semver range of each descriptor, or `None` for an alias or a tag.
+    descriptors: dict[str, str | None]
 
 
 @dataclass(eq=False)
 class _Request:
-    """A range of a package and the locked version that it resolves to now."""
+    """A descriptor of a package and the locked version that it resolves to now."""
 
-    version_range: str
+    descriptor: str
+    version_range: str | None
     current: _LockedVersion
 
 
@@ -78,17 +80,17 @@ def keep_fewer_versions(text: str) -> tuple[str, list[str]]:
         targets = _choose_targets(versions)
         if targets is None:
             continue
-        ranges: dict[_LockedVersion, list[str]] = {}
+        descriptors: dict[_LockedVersion, list[str]] = {}
         for request, target in targets:
-            ranges.setdefault(target, []).append(request.version_range)
+            descriptors.setdefault(target, []).append(request.descriptor)
             if target is not request.current:
                 moves.append(
-                    f"{name}@npm:{request.version_range} can be deduped"
+                    f"{request.descriptor} can be deduped"
                     f" from {name}@npm:{request.current.version} to {name}@npm:{target.version}",
                 )
         removed.update(locked.entry for locked in versions)
-        for target, target_ranges in ranges.items():
-            key = ", ".join(f"{name}@npm:{r}" for r in sorted(set(target_ranges)))
+        for target, target_descriptors in descriptors.items():
+            key = ", ".join(sorted(set(target_descriptors)))
             added.append(_Entry(key, _format_key(key), target.entry.body))
 
     if not moves:
@@ -98,34 +100,27 @@ def keep_fewer_versions(text: str) -> tuple[str, list[str]]:
 
 
 def _group_versions(entries: list[_Entry]) -> dict[str, list[_LockedVersion]]:
-    """Group the locked versions by package.
+    """Group the locked npm versions by package.
 
-    Packages with fewer than two versions are left out, and so are packages
-    with an entry that is not a plain npm version.
+    Entries that lock something else, such as a patch or a workspace, are left
+    out, and so are packages with fewer than two versions.
     """
     packages: dict[str, list[_LockedVersion]] = {}
-    skipped: set[str] = set()
     for entry in entries:
         if entry.key == "__metadata":
             continue
-        name, resolved = _parse_descriptor(entry.get("resolution"))
-        descriptors = [_parse_descriptor(d.strip()) for d in entry.key.split(",")]
-        # Patches, aliases and workspaces do not have plain semver ranges.
-        is_plain = parse(resolved, False) is not None and all(  # type: ignore[no-untyped-call]
-            d_name == name and valid_range(d_range, False) is not None  # type: ignore[no-untyped-call]
-            for d_name, d_range in descriptors
-        )
-        if not is_plain:
-            skipped.add(name)
+        resolution = entry.get("resolution")
+        name, resolved = _parse_descriptor(resolution)
+        if not resolution.startswith(f"{name}@npm:") or parse(resolved, False) is None:  # type: ignore[no-untyped-call]
             continue
-        ranges = [d_range for _, d_range in descriptors]
-        locked = _LockedVersion(entry, entry.get("version"), ranges)
+        locked = _LockedVersion(entry, entry.get("version"), {})
+        for descriptor in (d.strip() for d in entry.key.split(",")):
+            d_name, d_range = _parse_descriptor(descriptor)
+            # An alias names another package, and a tag is not a semver range.
+            is_range = d_name == name and valid_range(d_range, False) is not None  # type: ignore[no-untyped-call]
+            locked.descriptors[descriptor] = d_range if is_range else None
         packages.setdefault(name, []).append(locked)
-    return {
-        name: versions
-        for name, versions in packages.items()
-        if len(versions) > 1 and name not in skipped
-    }
+    return {name: versions for name, versions in packages.items() if len(versions) > 1}
 
 
 def _choose_targets(
@@ -135,11 +130,18 @@ def _choose_targets(
 
     Returns ``None`` when every range keeps its version.
     """
-    requests = [_Request(r, current) for current in versions for r in current.ranges]
+    requests = [
+        _Request(descriptor, version_range, current)
+        for current in versions
+        for descriptor, version_range in current.descriptors.items()
+    ]
 
     def fits(locked: _LockedVersion, request: _Request) -> bool:
         if locked is request.current:
             return True
+        # Aliases and tags keep their version, as in yarn-berry-deduplicate.
+        if request.version_range is None:
+            return False
         result: bool = satisfies(locked.version, request.version_range)  # type: ignore[no-untyped-call]
         return result
 
@@ -148,6 +150,7 @@ def _choose_targets(
         locked: sum(
             satisfies(locked.version, r.version_range)  # type: ignore[no-untyped-call]
             for r in requests
+            if r.version_range is not None
         )
         for locked in versions
     }

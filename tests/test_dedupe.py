@@ -86,7 +86,7 @@ def test_keep_fewer_versions_moves_a_range_up_when_every_version_stays():
     assert moves == ["a@npm:^1.0.0 can be deduped from a@npm:1.0.0 to a@npm:1.1.0"]
 
 
-def test_keep_fewer_versions_does_not_change_a_package_with_a_patch():
+def test_keep_fewer_versions_dedupes_a_package_with_a_patch():
     patch = "semver@patch:semver@npm%3A7.8.5#./fix.patch::version=7.8.5&hash=abc"
     lockfile = (
         HEADER
@@ -95,7 +95,24 @@ def test_keep_fewer_versions_does_not_change_a_package_with_a_patch():
         + _entry(patch, "7.8.5", resolution=patch)
     )
 
-    assert keep_fewer_versions(lockfile) == (lockfile, [])
+    text, _ = keep_fewer_versions(lockfile)
+
+    assert text == (
+        HEADER
+        + _entry("semver@npm:7.8.5, semver@npm:^7.5.2", "7.8.5")
+        + _entry(patch, "7.8.5", resolution=patch)
+    )
+
+
+@pytest.mark.parametrize("descriptor", ["a-cjs@npm:a@^4.0.0", "a@npm:latest"], ids=["alias", "tag"])
+def test_keep_fewer_versions_dedupes_the_ranges_beside_an_alias_or_a_tag(descriptor):
+    pinned = _entry(descriptor, "4.1.0", resolution="a@npm:4.1.0")
+    lockfile = HEADER + pinned + _entry("a@npm:4.2.0", "4.2.0") + _entry("a@npm:^4.0.0", "4.2.3")
+
+    text, moves = keep_fewer_versions(lockfile)
+
+    assert pinned in text
+    assert moves == ["a@npm:^4.0.0 can be deduped from a@npm:4.2.3 to a@npm:4.2.0"]
 
 
 def test_keep_fewer_versions_writes_a_long_key_as_an_explicit_key():
