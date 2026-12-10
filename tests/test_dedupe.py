@@ -73,6 +73,19 @@ def test_keep_fewer_versions_gives_a_range_the_highest_kept_version():
     assert moves == ["a@npm:^1.0.0 can be deduped from a@npm:1.1.0 to a@npm:1.2.0"]
 
 
+def test_keep_fewer_versions_moves_a_range_up_when_every_version_stays():
+    lockfile = (
+        HEADER + _entry("a@npm:^1.0.0, a@npm:~1.0.0", "1.0.0") + _entry("a@npm:~1.1.0", "1.1.0")
+    )
+
+    text, moves = keep_fewer_versions(lockfile)
+
+    assert text == (
+        HEADER + _entry("a@npm:^1.0.0, a@npm:~1.1.0", "1.1.0") + _entry("a@npm:~1.0.0", "1.0.0")
+    )
+    assert moves == ["a@npm:^1.0.0 can be deduped from a@npm:1.0.0 to a@npm:1.1.0"]
+
+
 def test_keep_fewer_versions_does_not_change_a_package_with_a_patch():
     patch = "semver@patch:semver@npm%3A7.8.5#./fix.patch::version=7.8.5&hash=abc"
     lockfile = (

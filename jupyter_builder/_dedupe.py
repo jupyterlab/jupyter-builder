@@ -133,7 +133,7 @@ def _choose_targets(
 ) -> list[tuple[_Request, _LockedVersion]] | None:
     """Pick the locked version for each range of a package.
 
-    Returns ``None`` when every locked version stays.
+    Returns ``None`` when every range keeps its version.
     """
     requests = [_Request(r, current) for current in versions for r in current.ranges]
 
@@ -158,12 +158,14 @@ def _choose_targets(
     ranked = sorted(versions, key=cmp_to_key(by_count))
     # A dict keeps the order of the requests, so the output is the same in every run.
     kept = dict.fromkeys(next(v for v in ranked if fits(v, r)) for r in requests)
-    if len(kept) == len(versions):
-        return None
 
-    # Give each range the highest kept version that satisfies it.
+    # Give each range the highest kept version that satisfies it, even when every
+    # version stays, as `yarn dedupe` would.
     highest_first = sorted(kept, key=cmp_to_key(_by_version))
-    return [(r, next(v for v in highest_first if fits(v, r))) for r in requests]
+    targets = [(r, next(v for v in highest_first if fits(v, r))) for r in requests]
+    if all(target is r.current for r, target in targets):
+        return None
+    return targets
 
 
 def _by_version(a: _LockedVersion, b: _LockedVersion) -> int:
