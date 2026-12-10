@@ -102,29 +102,39 @@ def _find_lockfile(start: Path) -> Path | None:
 
 
 def _dedupe_fewer_highest(args: list[str]) -> int:
-    """Run ``yarn dedupe`` and keep fewer versions until neither changes the lockfile.
+    """Keep fewer versions in the lockfile, then install, until no range moves.
 
-    With ``--check``, return 1 when either step would change the lockfile.
+    With ``--check``, return 1 when a range would move, without running Yarn.
     """
     if _has_patterns(args):
         sys.stderr.write(f"jlpm: dedupe --strategy {FEWER_HIGHEST} takes no patterns\n")
         return 1
     check = "-c" in args or "--check" in args
-    node = _which_node_js()
+    installed = False
     while True:
-        code = subprocess.run([node, YARN_PATH, "dedupe", *args], check=False).returncode  # noqa: S603
         lockfile = _find_lockfile(Path.cwd())
-        if code != 0 or lockfile is None:
-            return code
-        text, moves = keep_fewer_versions(lockfile.read_text(encoding="utf-8"))
-        sys.stdout.writelines(f"{move}\n" for move in moves)
-        # Print before the output of the next Yarn process.
-        sys.stdout.flush()
-        if not moves:
-            return 0
+        moves = [] if lockfile is None else _move_ranges(lockfile, write=not check)
         if check:
-            return 1
+            return 1 if moves else 0
+        if installed and not moves:
+            return 0
+        # The install drops the entries that no range uses any more, so more ranges can move.
+        command = [_which_node_js(), YARN_PATH, "install", *args]
+        code = subprocess.run(command, check=False).returncode  # noqa: S603
+        if code != 0:
+            return code
+        installed = True
+
+
+def _move_ranges(lockfile: Path, write: bool) -> list[str]:
+    """Print the ranges that move to keep fewer versions, and write the lockfile."""
+    text, moves = keep_fewer_versions(lockfile.read_text(encoding="utf-8"))
+    sys.stdout.writelines(f"{move}\n" for move in moves)
+    # Print before the output of Yarn.
+    sys.stdout.flush()
+    if write and moves:
         lockfile.write_text(text, encoding="utf-8", newline="\n")
+    return moves
 
 
 def main(argv: list[str] | None = None) -> None:
