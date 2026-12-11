@@ -92,6 +92,15 @@ def _has_patterns(args: list[str]) -> bool:
     return False
 
 
+def _find_unknown_option(args: list[str]) -> str | None:
+    """Return the first option that ``dedupe --strategy fewerHighest`` does not take."""
+    for arg in args:
+        known = arg in {"-c", "--check", "--json", "--mode"} or arg.startswith("--mode=")
+        if arg.startswith("-") and not known:
+            return arg
+    return None
+
+
 def _find_lockfile(start: Path) -> Path | None:
     """Find the lockfile of the project, as Yarn does."""
     for folder in (start, *start.parents):
@@ -108,6 +117,13 @@ def _dedupe_fewer_highest(args: list[str]) -> int:
     """
     if _has_patterns(args):
         sys.stderr.write(f"jlpm: dedupe --strategy {FEWER_HIGHEST} takes no patterns\n")
+        return 1
+    unknown = _find_unknown_option(args)
+    if unknown is not None:
+        sys.stderr.write(
+            f"jlpm: dedupe --strategy {FEWER_HIGHEST} takes --check, --json and --mode,"
+            f" but not {unknown}\n",
+        )
         return 1
     check = "-c" in args or "--check" in args
     installed = False

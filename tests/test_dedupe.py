@@ -212,3 +212,11 @@ def test_jlpm_dedupe_fewer_highest_rejects_patterns(project):
 
     assert result.returncode == 1
     assert "takes no patterns" in result.stderr
+
+
+def test_jlpm_dedupe_fewer_highest_rejects_an_unknown_option_before_it_writes(project):
+    result = _jlpm(project, "dedupe", "--strategy", "fewerHighest", "--chekc")
+
+    assert result.returncode == 1
+    assert (project / "yarn.lock").read_text() == LOCKFILE
+    assert "but not --chekc" in result.stderr
