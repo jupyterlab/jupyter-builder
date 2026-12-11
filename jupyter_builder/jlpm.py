@@ -147,7 +147,8 @@ def _dedupe_fewer_highest(args: list[str]) -> int:
 
 def _move_ranges(lockfile: Path, write: bool, as_json: bool) -> list[tuple[str, str, str]]:
     """Print the ranges that move to keep fewer versions, and write the lockfile."""
-    text, moves = keep_fewer_versions(lockfile.read_text(encoding="utf-8"))
+    content = lockfile.read_bytes()
+    text, moves = keep_fewer_versions(content.decode("utf-8"))
     for descriptor, current, updated in moves:
         if as_json:
             # The keys and the separators of `yarn dedupe --json`.
@@ -162,7 +163,9 @@ def _move_ranges(lockfile: Path, write: bool, as_json: bool) -> list[tuple[str, 
     # Print before the output of Yarn.
     sys.stdout.flush()
     if write and moves:
-        lockfile.write_text(text, encoding="utf-8", newline="\n")
+        # Keep the line endings of the lockfile, as Yarn does.
+        newline = "\r\n" if b"\r\n" in content else "\n"
+        lockfile.write_text(text, encoding="utf-8", newline=newline)
     return moves
 
 

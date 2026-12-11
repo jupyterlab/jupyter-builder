@@ -216,6 +216,15 @@ def test_jlpm_dedupe_fewer_highest_lets_the_install_change_the_lockfile_on_ci(pr
     assert [command[2:] for command in commands] == [["install", "--no-immutable"]]
 
 
+def test_jlpm_dedupe_fewer_highest_keeps_the_line_endings_of_the_lockfile(project):
+    (project / "yarn.lock").write_text(LOCKFILE, newline="\r\n")
+
+    _jlpm(project, "dedupe", "--strategy", "fewerHighest", "--mode=update-lockfile")
+
+    content = (project / "yarn.lock").read_bytes()
+    assert content.count(b"\r\n") == content.count(b"\n")
+
+
 def test_jlpm_dedupe_fewer_highest_rejects_patterns(project):
     result = _jlpm(project, "dedupe", "--strategy=fewerHighest", "semver")
 
