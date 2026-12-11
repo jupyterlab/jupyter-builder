@@ -105,6 +105,23 @@ def test_keep_fewer_versions_dedupes_a_package_with_a_patch():
     )
 
 
+def test_keep_fewer_versions_dedupes_a_package_with_an_archive_url():
+    def resolution(version):
+        url = f"https%3A%2F%2Fnpm.pkg.github.com%2Fdownload%2Fa%2F{version}%2Fabc"
+        return f"a@npm:{version}::__archiveUrl={url}"
+
+    lockfile = (
+        HEADER
+        + _entry("a@npm:1.0.0", "1.0.0", resolution=resolution("1.0.0"))
+        + _entry("a@npm:^1.0.0", "1.1.0", resolution=resolution("1.1.0"))
+    )
+
+    text, _ = keep_fewer_versions(lockfile)
+
+    merged = _entry("a@npm:1.0.0, a@npm:^1.0.0", "1.0.0", resolution=resolution("1.0.0"))
+    assert text == HEADER + merged
+
+
 @pytest.mark.parametrize("descriptor", ["a-cjs@npm:a@^4.0.0", "a@npm:latest"], ids=["alias", "tag"])
 def test_keep_fewer_versions_dedupes_the_ranges_beside_an_alias_or_a_tag(descriptor):
     pinned = _entry(descriptor, "4.1.0", resolution="a@npm:4.1.0")

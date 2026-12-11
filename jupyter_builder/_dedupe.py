@@ -110,7 +110,8 @@ def _group_versions(entries: list[_Entry]) -> dict[str, list[_LockedVersion]]:
         if entry.key == "__metadata":
             continue
         resolution = entry.get("resolution")
-        name, resolved = _parse_descriptor(resolution)
+        # A registry with its own tarball paths adds `::__archiveUrl=...` to the resolution.
+        name, resolved = _parse_descriptor(resolution.split("::")[0])
         if not resolution.startswith(f"{name}@npm:") or parse(resolved, False) is None:  # type: ignore[no-untyped-call]
             continue
         locked = _LockedVersion(entry, entry.get("version"), {})
