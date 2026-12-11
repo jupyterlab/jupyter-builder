@@ -38,6 +38,7 @@ class _LockedVersion:
 
     entry: _Entry
     version: str
+    resolution: str
     # The semver range of each descriptor, or `None` for an alias or a tag.
     descriptors: dict[str, str | None]
 
@@ -51,7 +52,7 @@ class _Request:
     current: _LockedVersion
 
 
-def keep_fewer_versions(text: str) -> tuple[str, list[str]]:
+def keep_fewer_versions(text: str) -> tuple[str, list[tuple[str, str, str]]]:
     """Resolve the ranges of each package to as few locked versions as possible.
 
     This is the ``fewerHighest`` strategy of yarn-berry-deduplicate. For
@@ -66,17 +67,17 @@ def keep_fewer_versions(text: str) -> tuple[str, list[str]]:
 
     Returns
     -------
-    tuple[str, list[str]]
-        The new content of the lockfile, and one line for each range that
-        resolves to another version. The content is ``text`` itself when
-        no range changes.
+    tuple[str, list[tuple[str, str, str]]]
+        The new content of the lockfile, and for each range that resolves
+        to another version its descriptor, its resolution now and its new
+        resolution. The content is ``text`` itself when no range changes.
 
     """
     header, entries = _parse_lockfile(text)
     removed: set[_Entry] = set()
     added: list[_Entry] = []
-    moves: list[str] = []
-    for name, versions in _group_versions(entries).items():
+    moves: list[tuple[str, str, str]] = []
+    for versions in _group_versions(entries).values():
         targets = _choose_targets(versions)
         if targets is None:
             continue
@@ -84,10 +85,7 @@ def keep_fewer_versions(text: str) -> tuple[str, list[str]]:
         for request, target in targets:
             descriptors.setdefault(target, []).append(request.descriptor)
             if target is not request.current:
-                moves.append(
-                    f"{request.descriptor} can be deduped"
-                    f" from {name}@npm:{request.current.version} to {name}@npm:{target.version}",
-                )
+                moves.append((request.descriptor, request.current.resolution, target.resolution))
         removed.update(locked.entry for locked in versions)
         for target, target_descriptors in descriptors.items():
             key = ", ".join(sorted(set(target_descriptors)))
@@ -114,7 +112,7 @@ def _group_versions(entries: list[_Entry]) -> dict[str, list[_LockedVersion]]:
         name, resolved = _parse_descriptor(resolution.split("::")[0])
         if not resolution.startswith(f"{name}@npm:") or parse(resolved, False) is None:  # type: ignore[no-untyped-call]
             continue
-        locked = _LockedVersion(entry, entry.get("version"), {})
+        locked = _LockedVersion(entry, entry.get("version"), resolution, {})
         for descriptor in (d.strip() for d in entry.key.split(",")):
             d_name, d_range = _parse_descriptor(descriptor)
             # An alias names another package, and a tag is not a semver range.

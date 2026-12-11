@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -126,10 +127,11 @@ def _dedupe_fewer_highest(args: list[str]) -> int:
         )
         return 1
     check = "-c" in args or "--check" in args
+    as_json = "--json" in args
     installed = False
     while True:
         lockfile = _find_lockfile(Path.cwd())
-        moves = [] if lockfile is None else _move_ranges(lockfile, write=not check)
+        moves = [] if lockfile is None else _move_ranges(lockfile, write=not check, as_json=as_json)
         if check:
             return 1 if moves else 0
         if installed and not moves:
@@ -143,10 +145,20 @@ def _dedupe_fewer_highest(args: list[str]) -> int:
         installed = True
 
 
-def _move_ranges(lockfile: Path, write: bool) -> list[str]:
+def _move_ranges(lockfile: Path, write: bool, as_json: bool) -> list[tuple[str, str, str]]:
     """Print the ranges that move to keep fewer versions, and write the lockfile."""
     text, moves = keep_fewer_versions(lockfile.read_text(encoding="utf-8"))
-    sys.stdout.writelines(f"{move}\n" for move in moves)
+    for descriptor, current, updated in moves:
+        if as_json:
+            # The keys and the separators of `yarn dedupe --json`.
+            move = {
+                "descriptor": descriptor,
+                "currentResolution": current,
+                "updatedResolution": updated,
+            }
+            sys.stdout.write(json.dumps(move, separators=(",", ":")) + "\n")
+        else:
+            sys.stdout.write(f"{descriptor} can be deduped from {current} to {updated}\n")
     # Print before the output of Yarn.
     sys.stdout.flush()
     if write and moves:

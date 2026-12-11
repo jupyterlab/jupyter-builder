@@ -51,9 +51,7 @@ def test_keep_fewer_versions_moves_a_range_to_a_version_that_another_range_uses(
     text, moves = keep_fewer_versions(lockfile)
 
     assert text == HEADER + _entry("semver@npm:7.8.5, semver@npm:^7.5.2", "7.8.5")
-    assert moves == [
-        "semver@npm:^7.5.2 can be deduped from semver@npm:7.8.6 to semver@npm:7.8.5",
-    ]
+    assert moves == [("semver@npm:^7.5.2", "semver@npm:7.8.6", "semver@npm:7.8.5")]
 
 
 def test_keep_fewer_versions_gives_a_range_the_highest_kept_version():
@@ -71,7 +69,7 @@ def test_keep_fewer_versions_gives_a_range_the_highest_kept_version():
         + _entry("a@npm:1.0.0, a@npm:~1.0.0", "1.0.0")
         + _entry("a@npm:1.2.0, a@npm:^1.0.0", "1.2.0")
     )
-    assert moves == ["a@npm:^1.0.0 can be deduped from a@npm:1.1.0 to a@npm:1.2.0"]
+    assert moves == [("a@npm:^1.0.0", "a@npm:1.1.0", "a@npm:1.2.0")]
 
 
 def test_keep_fewer_versions_moves_a_range_up_when_every_version_stays():
@@ -84,7 +82,7 @@ def test_keep_fewer_versions_moves_a_range_up_when_every_version_stays():
     assert text == (
         HEADER + _entry("a@npm:^1.0.0, a@npm:~1.1.0", "1.1.0") + _entry("a@npm:~1.0.0", "1.0.0")
     )
-    assert moves == ["a@npm:^1.0.0 can be deduped from a@npm:1.0.0 to a@npm:1.1.0"]
+    assert moves == [("a@npm:^1.0.0", "a@npm:1.0.0", "a@npm:1.1.0")]
 
 
 def test_keep_fewer_versions_dedupes_a_package_with_a_patch():
@@ -130,7 +128,7 @@ def test_keep_fewer_versions_dedupes_the_ranges_beside_an_alias_or_a_tag(descrip
     text, moves = keep_fewer_versions(lockfile)
 
     assert pinned in text
-    assert moves == ["a@npm:^4.0.0 can be deduped from a@npm:4.2.3 to a@npm:4.2.0"]
+    assert moves == [("a@npm:^4.0.0", "a@npm:4.2.3", "a@npm:4.2.0")]
 
 
 def test_keep_fewer_versions_writes_a_long_key_as_an_explicit_key():
@@ -183,6 +181,17 @@ def test_jlpm_dedupe_fewer_highest_check_does_not_write_the_lockfile(project):
     assert result.returncode == 1
     assert "semver@npm:^7.5.2 can be deduped from semver@npm:7.8.6" in result.stdout
     assert (project / "yarn.lock").read_text() == LOCKFILE
+
+
+def test_jlpm_dedupe_fewer_highest_prints_the_moves_as_json(project):
+    result = _jlpm(project, "dedupe", "--strategy", "fewerHighest", "--check", "--json")
+
+    move = {
+        "descriptor": "semver@npm:^7.5.2",
+        "currentResolution": "semver@npm:7.8.6",
+        "updatedResolution": "semver@npm:7.8.5",
+    }
+    assert result.stdout == json.dumps(move, separators=(",", ":")) + "\n"
 
 
 def test_jlpm_dedupe_fewer_highest_writes_the_lockfile(project):
