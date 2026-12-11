@@ -119,7 +119,8 @@ def _dedupe_fewer_highest(args: list[str]) -> int:
         if installed and not moves:
             return 0
         # The install drops the entries that no range uses any more, so more ranges can move.
-        command = [_which_node_js(), YARN_PATH, "install", *args]
+        # On CI, `yarn install` requires `--no-immutable` to change the lockfile.
+        command = [_which_node_js(), YARN_PATH, "install", "--no-immutable", *args]
         code = subprocess.run(command, check=False).returncode  # noqa: S603
         if code != 0:
             return code

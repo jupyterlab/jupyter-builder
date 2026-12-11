@@ -4,10 +4,11 @@
 import json
 import os
 import sys
-from subprocess import run
+from subprocess import CompletedProcess, run
 
 import pytest
 
+from jupyter_builder import jlpm
 from jupyter_builder._dedupe import keep_fewer_versions
 
 HEADER = """\
@@ -172,6 +173,21 @@ def test_jlpm_dedupe_fewer_highest_writes_the_lockfile(project):
 
     assert result.returncode == 0
     assert '"semver@npm:7.8.5, semver@npm:^7.5.2":' in (project / "yarn.lock").read_text()
+
+
+def test_jlpm_dedupe_fewer_highest_lets_the_install_change_the_lockfile_on_ci(project, monkeypatch):
+    commands = []
+
+    def record(command, **_):
+        commands.append(command)
+        return CompletedProcess(command, 0)
+
+    monkeypatch.setattr(jlpm.subprocess, "run", record)
+    monkeypatch.chdir(project)
+
+    assert jlpm._dedupe_fewer_highest([]) == 0
+    # Without this option, the install fails on CI with YN0028 when it has entries to drop.
+    assert [command[2:] for command in commands] == [["install", "--no-immutable"]]
 
 
 def test_jlpm_dedupe_fewer_highest_rejects_patterns(project):
