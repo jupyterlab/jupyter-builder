@@ -2,6 +2,36 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## 1.4.0
+
+([Full Changelog](https://github.com/jupyterlab/jupyter-builder/compare/v1.3.1...3ac7ea3e7aa2bca806242088cfef66e49720a902))
+
+### Enhancements made
+
+- Add a `fewerHighest` strategy to `jlpm dedupe` [#224](https://github.com/jupyterlab/jupyter-builder/pull/224) ([@krassowski](https://github.com/krassowski), [@Darshan808](https://github.com/Darshan808))
+
+### Maintenance and upkeep improvements
+
+- Make watch tests verify rebuilds and avoid redundant test fixture copies [#223](https://github.com/jupyterlab/jupyter-builder/pull/223) ([@mayooreshmoodanwal](https://github.com/mayooreshmoodanwal), [@krassowski](https://github.com/krassowski))
+- Make license header workflow a read-only check [#218](https://github.com/jupyterlab/jupyter-builder/pull/218) ([@jasongrout](https://github.com/jasongrout), [@krassowski](https://github.com/krassowski))
+
+### Other merged PRs
+
+- Bump @jupyterlab/core-meta from 4.6.4 to 4.6.6 [#222](https://github.com/jupyterlab/jupyter-builder/pull/222) ([@Darshan808](https://github.com/Darshan808))
+- Bump @rspack/core from 2.3.0 to 2.3.4 [#221](https://github.com/jupyterlab/jupyter-builder/pull/221) ([@Darshan808](https://github.com/Darshan808))
+- Bump ruff from 0.17.3 to 0.17.6 in the pip group [#220](https://github.com/jupyterlab/jupyter-builder/pull/220) ([@Darshan808](https://github.com/Darshan808), [@krassowski](https://github.com/krassowski))
+
+### Contributors to this release
+
+The following people contributed discussions, new ideas, code and documentation contributions, and review.
+See [our definition of contributors](https://github-activity.readthedocs.io/en/latest/use/#how-does-this-tool-define-contributions-in-the-reports).
+
+([GitHub contributors page for this release](https://github.com/jupyterlab/jupyter-builder/graphs/contributors?from=2026-11-27&to=2026-12-12&type=c))
+
+@Darshan808 ([activity](https://github.com/search?q=repo%3Ajupyterlab%2Fjupyter-builder+involves%3ADarshan808+updated%3A2026-11-27..2026-12-12&type=Issues)) | @jasongrout ([activity](https://github.com/search?q=repo%3Ajupyterlab%2Fjupyter-builder+involves%3Ajasongrout+updated%3A2026-11-27..2026-12-12&type=Issues)) | @krassowski ([activity](https://github.com/search?q=repo%3Ajupyterlab%2Fjupyter-builder+involves%3Akrassowski+updated%3A2026-11-27..2026-12-12&type=Issues)) | @mayooreshmoodanwal ([activity](https://github.com/search?q=repo%3Ajupyterlab%2Fjupyter-builder+involves%3Amayooreshmoodanwal+updated%3A2026-11-27..2026-12-12&type=Issues))
+
+<!-- <END NEW CHANGELOG ENTRY> -->
+
 ## 1.3.1
 
 ([Full Changelog](https://github.com/jupyterlab/jupyter-builder/compare/v1.3.0...68f40af0084679794919898297dab0675f8981e4))
@@ -23,8 +53,6 @@ See [our definition of contributors](https://github-activity.readthedocs.io/en/l
 ([GitHub contributors page for this release](https://github.com/jupyterlab/jupyter-builder/graphs/contributors?from=2026-11-11&to=2026-11-27&type=c))
 
 @chrikrah ([activity](https://github.com/search?q=repo%3Ajupyterlab%2Fjupyter-builder+involves%3Achrikrah+updated%3A2026-11-11..2026-11-27&type=Issues)) | @Darshan808 ([activity](https://github.com/search?q=repo%3Ajupyterlab%2Fjupyter-builder+involves%3ADarshan808+updated%3A2026-11-11..2026-11-27&type=Issues)) | @krassowski ([activity](https://github.com/search?q=repo%3Ajupyterlab%2Fjupyter-builder+involves%3Akrassowski+updated%3A2026-11-11..2026-11-27&type=Issues)) | @KUMAR-AKASH-M ([activity](https://github.com/search?q=repo%3Ajupyterlab%2Fjupyter-builder+involves%3AKUMAR-AKASH-M+updated%3A2026-11-11..2026-11-27&type=Issues))
-
-<!-- <END NEW CHANGELOG ENTRY> -->
 
 ## 1.3.0
 
