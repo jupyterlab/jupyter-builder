@@ -5,14 +5,18 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 from shutil import which
 
+from ._dedupe import keep_fewer_versions
+
 HERE = str(Path(__file__).resolve().parent)
 YARN_PATH = str(Path(__file__).resolve().parent / "yarn.js")
+FEWER_HIGHEST = "fewerHighest"
 
 
 def _which_node_js(env: dict[str, str] | None = None) -> str:
@@ -63,10 +67,120 @@ def _execvp_node(argv: list[str]) -> None:
         os.execvp(cmd, argv)  # noqa: S606
 
 
+def _split_strategy(args: list[str]) -> tuple[str | None, list[str]]:
+    """Take the ``--strategy`` option out of the arguments of ``yarn dedupe``."""
+    strategy = None
+    rest = []
+    args_iter = iter(args)
+    for arg in args_iter:
+        if arg in {"-s", "--strategy"}:
+            strategy = next(args_iter, None)
+        elif arg.startswith("--strategy="):
+            strategy = arg.removeprefix("--strategy=")
+        else:
+            rest.append(arg)
+    return strategy, rest
+
+
+def _has_patterns(args: list[str]) -> bool:
+    """Return whether the arguments of ``yarn dedupe`` include package patterns."""
+    previous = ""
+    for arg in args:
+        # `--mode` is the only option left that takes a separate value.
+        if not arg.startswith("-") and previous != "--mode":
+            return True
+        previous = arg
+    return False
+
+
+def _find_unknown_option(args: list[str]) -> str | None:
+    """Return the first option that ``dedupe --strategy fewerHighest`` does not take."""
+    for arg in args:
+        known = arg in {"-c", "--check", "--json", "--mode"} or arg.startswith("--mode=")
+        if arg.startswith("-") and not known:
+            return arg
+    return None
+
+
+def _find_lockfile(start: Path) -> Path | None:
+    """Find the lockfile of the project, as Yarn does."""
+    for folder in (start, *start.parents):
+        lockfile = folder / "yarn.lock"
+        if lockfile.is_file():
+            return lockfile
+    return None
+
+
+def _dedupe_fewer_highest(args: list[str]) -> int:
+    """Keep fewer versions in the lockfile, then install, until no range moves.
+
+    With ``--check``, return 1 when a range would move, without running Yarn.
+    """
+    if _has_patterns(args):
+        sys.stderr.write(f"jlpm: dedupe --strategy {FEWER_HIGHEST} takes no patterns\n")
+        return 1
+    unknown = _find_unknown_option(args)
+    if unknown is not None:
+        sys.stderr.write(
+            f"jlpm: dedupe --strategy {FEWER_HIGHEST} takes --check, --json and --mode,"
+            f" but not {unknown}\n",
+        )
+        return 1
+    check = "-c" in args or "--check" in args
+    as_json = "--json" in args
+    installed = False
+    while True:
+        lockfile = _find_lockfile(Path.cwd())
+        moves = [] if lockfile is None else _move_ranges(lockfile, write=not check, as_json=as_json)
+        if check:
+            return 1 if moves else 0
+        if installed and not moves:
+            return 0
+        # The install drops the entries that no range uses any more, so more ranges can move.
+        # On CI, `yarn install` requires `--no-immutable` to change the lockfile.
+        command = [_which_node_js(), YARN_PATH, "install", "--no-immutable", *args]
+        code = subprocess.run(command, check=False).returncode  # noqa: S603
+        if code != 0:
+            return code
+        installed = True
+
+
+def _move_ranges(lockfile: Path, write: bool, as_json: bool) -> list[tuple[str, str, str]]:
+    """Print the ranges that move to keep fewer versions, and write the lockfile."""
+    content = lockfile.read_bytes()
+    text, moves = keep_fewer_versions(content.decode("utf-8"))
+    for descriptor, current, updated in moves:
+        if as_json:
+            # The keys and the separators of `yarn dedupe --json`.
+            move = {
+                "descriptor": descriptor,
+                "currentResolution": current,
+                "updatedResolution": updated,
+            }
+            sys.stdout.write(json.dumps(move, separators=(",", ":")) + "\n")
+        else:
+            sys.stdout.write(f"{descriptor} can be deduped from {current} to {updated}\n")
+    # Print before the output of Yarn.
+    sys.stdout.flush()
+    if write and moves:
+        # Keep the line endings of the lockfile, as Yarn does.
+        newline = "\r\n" if b"\r\n" in content else "\n"
+        lockfile.write_text(text, encoding="utf-8", newline=newline)
+    return moves
+
+
 def main(argv: list[str] | None = None) -> None:
     """Run node and return the result."""
     # Make sure node is available.
     argv = argv or sys.argv[1:]
     # Disable Yarn telemetry by default for jlpm
     os.environ.setdefault("YARN_ENABLE_TELEMETRY", "0")
+    if argv[:1] == ["dedupe"]:
+        strategy, dedupe_args = _split_strategy(argv[1:])
+        if strategy == FEWER_HIGHEST:
+            sys.exit(_dedupe_fewer_highest(dedupe_args))
     _execvp_node(["node", YARN_PATH, *argv])
+
+
+if __name__ == "__main__":
+    main()
