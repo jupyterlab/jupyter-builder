@@ -31,8 +31,26 @@ _SWAP_TO_JUPYTERLAB_BUILDER = (
 )
 
 
-def _copy_extension(source, dest):
-    shutil.copytree(source, dest, symlinks=True)
+def _link_directory(target: Path, link: Path) -> None:
+    """Link `link` to the directory `target` without copying its contents.
+
+    Uses a symlink on POSIX and an NTFS junction on Windows (which requires no
+    symlink privilege).
+    """
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        import _winapi  # noqa: PLC0415
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def _copy_extension(source, dest, *, link_node_modules=False):
+    ignored = (".yarn", "node_modules") if link_node_modules else (".yarn",)
+    shutil.copytree(source, dest, symlinks=True, ignore=shutil.ignore_patterns(*ignored))
+    if link_node_modules and (source / "node_modules").exists():
+        _link_directory(source / "node_modules", dest / "node_modules")
     return dest
 
 
@@ -127,9 +145,12 @@ def built_extension(template_skeleton, local_builder_tarball, tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
-def built_jupyterlab_builder_extension(template_skeleton, tmp_path_factory):
+def built_jupyterlab_builder_extension(template_skeleton, built_extension, tmp_path_factory):
     """Install and build the extension with @jupyterlab/builder swapped in."""
     dest = _copy_extension(template_skeleton, tmp_path_factory.mktemp("built_jlb") / "ext")
+    # Seed from built_extension's yarn.lock so shared dependencies don't need
+    # to be re-resolved from scratch.
+    shutil.copy2(built_extension / "yarn.lock", dest / "yarn.lock")
     run(["node", "-e", _SWAP_TO_JUPYTERLAB_BUILDER], cwd=dest, check=True)
     _jlpm_install(dest)
     run(["jlpm", "run", "build:lib:prod"], cwd=dest, check=True)
@@ -137,20 +158,31 @@ def built_jupyterlab_builder_extension(template_skeleton, tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
-def installed_mismatch_extension(template_skeleton, tmp_path_factory):
-    """Install the extension pinned to an incompatible @jupyterlab/builder.
+def installed_mismatch_extension(tmp_path_factory):
+    """Install a minimal extension pinned to an incompatible @jupyterlab/builder.
 
-    The version incompatibility check can only be verified on
-    @jupyterlab/builder for now, so @jupyter/builder is removed and
-    @jupyterlab/builder pinned to an incompatible version, leaving it as the
-    only builder marker.
+    The version incompatibility check runs in `_ensure_builder` before bundling,
+    so a minimal package declaring only `@jupyterlab/builder@4.0.0` exercises
+    the same check without installing the full template dependencies.
     """
-    dest = _copy_extension(template_skeleton, tmp_path_factory.mktemp("mismatch") / "ext")
-    package_json_path = dest / "package.json"
-    package_data = json.loads(package_json_path.read_text())
-    package_data["devDependencies"].pop("@jupyter/builder", None)
-    package_data["devDependencies"]["@jupyterlab/builder"] = "4.0.0"
-    package_json_path.write_text(json.dumps(package_data, indent=2))
+    dest = tmp_path_factory.mktemp("mismatch") / "ext"
+    dest.mkdir()
+    (dest / ".yarnrc.yml").write_text("nodeLinker: node-modules\n")
+    (dest / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "myextension",
+                "version": "0.1.0",
+                "devDependencies": {"@jupyterlab/builder": "4.0.0"},
+                "jupyterlab": {
+                    "extension": True,
+                    "outputDir": "myextension/labextension",
+                },
+            },
+            indent=2,
+        ),
+    )
+    (dest / "yarn.lock").touch()
     _jlpm_install(dest)
     return dest
 
@@ -158,7 +190,7 @@ def installed_mismatch_extension(template_skeleton, tmp_path_factory):
 @pytest.fixture
 def extension_folder(built_extension, tmp_path):
     """Give the test its own isolated copy of the pre-built extension."""
-    return _copy_extension(built_extension, tmp_path / "ext")
+    return _copy_extension(built_extension, tmp_path / "ext", link_node_modules=True)
 
 
 @pytest.fixture
@@ -171,36 +203,42 @@ def glob_hostile_extension_folder(built_extension, tmp_path):
     match nothing. Building here therefore reproduces the issue on every
     platform, not only on Windows, where the trigger was the path separator.
     """
-    return _copy_extension(built_extension, tmp_path / "ext[1]{a,b}")
+    return _copy_extension(built_extension, tmp_path / "ext[1]{a,b}", link_node_modules=True)
 
 
 @pytest.fixture
 def jupyterlab_builder_extension_folder(built_jupyterlab_builder_extension, tmp_path):
     """Give the test its own isolated copy of the @jupyterlab/builder variant."""
-    return _copy_extension(built_jupyterlab_builder_extension, tmp_path / "ext")
+    return _copy_extension(
+        built_jupyterlab_builder_extension,
+        tmp_path / "ext",
+        link_node_modules=True,
+    )
+
+
+@pytest.fixture
+def watch_extension_folder(built_extension, tmp_path):
+    """Give a watch test its own full copy including writable `node_modules`."""
+    return _copy_extension(built_extension, tmp_path / "ext", link_node_modules=False)
+
+
+@pytest.fixture
+def watch_jupyterlab_builder_extension_folder(built_jupyterlab_builder_extension, tmp_path):
+    """Give a @jupyterlab/builder watch test its own full copy including `node_modules`."""
+    return _copy_extension(
+        built_jupyterlab_builder_extension,
+        tmp_path / "ext",
+        link_node_modules=False,
+    )
 
 
 @pytest.fixture
 def mismatch_extension_folder(installed_mismatch_extension, tmp_path):
     """Give the test its own isolated copy of the version-mismatch variant."""
-    return _copy_extension(installed_mismatch_extension, tmp_path / "ext")
+    return _copy_extension(installed_mismatch_extension, tmp_path / "ext", link_node_modules=True)
 
 
 @pytest.fixture
 def link_dir():
-    """Return a function that links `link` to the directory `target`.
-
-    Mirrors how npm/Yarn link workspace members into the root `node_modules`:
-    a symlink on POSIX, a junction on Windows (no symlink privilege needed).
-    """
-
-    def _link(target: Path, link: Path) -> None:
-        link.parent.mkdir(parents=True, exist_ok=True)
-        if os.name == "nt":
-            import _winapi  # noqa: PLC0415
-
-            _winapi.CreateJunction(str(target), str(link))
-        else:
-            link.symlink_to(target, target_is_directory=True)
-
-    return _link
+    """Return a function that links `link` to the directory `target`."""
+    return _link_directory
