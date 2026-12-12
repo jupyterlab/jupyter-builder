@@ -50,6 +50,8 @@ jlpm install
 jlpm build
 ```
 
+`jlpm dedupe --strategy fewerHighest` locks fewer versions of each package than `yarn dedupe`, as the `fewerHighest` strategy of [yarn-berry-deduplicate](https://www.npmjs.com/package/yarn-berry-deduplicate) does. It keeps the versions that satisfy the most ranges and gives each range the highest of them that satisfies it, so a range can move to a lower version that another range already uses. Aliases and tags keep their version. It takes the options of `yarn dedupe`, such as `--check`, but no package patterns.
+
 ## Advanced
 
 ### CLI flags
@@ -220,6 +222,12 @@ is unreachable.
 pip uninstall jupyter_builder
 ```
 
-## Credits
+## Learn more
+
+- [Announcing jupyter-builder: A Standalone Build System for JupyterLab Extensions](https://blog.jupyter.org/posts/2026/announcing-jupyter-builder-a-standalone-build-system/) - the announcement post on the Jupyter Blog, covering the motivation, how compatibility is checked without JupyterLab installed, and how to migrate existing extensions.
+
+## Acknowledgments
 
 This package was initially created during [GSoC 2024](https://summerofcode.withgoogle.com) by [@cronan03](https://github.com/cronan03), mentored by [@fcollonval](https://github.com/fcollonval).
+
+Further work on this package was funded by the Jupyter Foundation through its Community Funding program. See the [Finish Jupyter Build System Separation](https://jupyter-governance.github.io/funding-proposals/projects/2025/finish-jupyter-build-system-separation/) funding report for a summary of the work completed.

@@ -20,21 +20,17 @@ if TYPE_CHECKING:
     import logging
 
 from importlib.metadata import PackageNotFoundError, version
+from tomllib import load
 
 from jupyter_core.paths import ENV_JUPYTER_PATH, SYSTEM_JUPYTER_PATH, jupyter_data_dir
 from jupyter_core.utils import ensure_dir_exists
 
-from .federated_extensions_requirements import get_federated_extensions
-
-if sys.version_info >= (3, 11):
-    from tomllib import load
-else:
-    from tomli import load
-
-from .commands import _test_overlap
+from ._node_deps import ensure_dependencies_installed, find_in_node_modules
 from .core_path import get_core_meta
+from .federated_extensions_requirements import get_federated_extensions
 from .jlpm import _which_node_js
 from .jupyterlab_semver import clean, make_range, make_semver
+from .version_ranges import ranges_overlap
 
 DEPRECATED_ARGUMENT = object()
 
@@ -504,6 +500,20 @@ def _select_builder_marker(ext_data: dict[str, Any]) -> tuple[str | None, str | 
     return None, None
 
 
+def _resolve_local_builder_version(ext_path: str, dep_version: str) -> str:
+    """Read package version if builder dependency is a local path or file: protocol."""
+    clean_path = dep_version.removeprefix("file:")
+    if clean_path != dep_version or "/" in clean_path or "\\" in clean_path:
+        candidate_pkg_json = Path(ext_path) / clean_path / "package.json"
+        if candidate_pkg_json.is_file():
+            try:
+                with candidate_pkg_json.open() as fid:
+                    return str(json.load(fid).get("version", ""))
+            except (OSError, ValueError):
+                pass
+    return dep_version
+
+
 def _ensure_builder(ext_path: str, core_package_file: str) -> tuple[str, str]:
     """Ensure that we can build the extension and return ``(script, marker_pkg)``."""
     with Path(core_package_file).open() as fid:
@@ -517,28 +527,23 @@ def _ensure_builder(ext_path: str, core_package_file: str) -> tuple[str, str]:
         raise ValueError(msg)
     dep_version2 = cast("str", dep_version2)
 
-    # if we have installed from disk (version is a path), assume we know what
-    # we are doing and do not check versions.
-    if "/" in dep_version2:
-        with (Path(ext_path) / dep_version2 / "package.json").open() as fid:
-            dep_version2 = str(json.load(fid).get("version", ""))
-    if not (Path(ext_path) / "node_modules").exists():
-        subprocess.check_call(["jlpm"], cwd=ext_path)  # noqa: S607
+    # If installed from disk (version is a file: protocol or path), read its version.
+    dep_version2 = _resolve_local_builder_version(ext_path, dep_version2)
+    marker_parts = marker_pkg.split("/", 1)
+    ensure_dependencies_installed(Path(ext_path), marker_parts)
 
     # Find the marker package in node_modules using node module resolution.
     # We cannot use a script because the script path is a shell script on Windows.
-    marker_parts = marker_pkg.split("/", 1)
-    target = ext_path
-    while not Path(target).joinpath("node_modules", *marker_parts).exists():
-        if Path(target).parent == Path(target):
-            msg = f"Could not find {marker_pkg}"
-            raise ValueError(msg)
-        target = str(Path(target).parent)
+    owner = find_in_node_modules(Path(ext_path), marker_parts)
+    if owner is None:
+        msg = f"Could not find {marker_pkg}"
+        raise ValueError(msg)
+    target = str(owner)
 
     # Check for compatible versions
     dep_version1 = core_data.get("devDependencies", {}).get(marker_pkg)
     if dep_version1 is not None:
-        overlap = _test_overlap(
+        overlap = ranges_overlap(
             dep_version1,
             dep_version2,
             drop_prerelease1=True,
@@ -547,7 +552,7 @@ def _ensure_builder(ext_path: str, core_package_file: str) -> tuple[str, str]:
         if not overlap:
             with Path(target).joinpath("node_modules", *marker_parts, "package.json").open() as fid:
                 dep_version2 = str(json.load(fid).get("version", ""))
-            overlap = _test_overlap(
+            overlap = ranges_overlap(
                 dep_version1,
                 dep_version2,
                 drop_prerelease1=True,
@@ -702,10 +707,10 @@ def _find_namespace_packages(path: str) -> list[str]:
     return list(found)
 
 
-def _get_labextension_metadata(module: str) -> tuple[Any, list[dict[str, str]]]:  # noqa: C901
-    """Get the list of labextension paths associated with a Python module.
+def _get_labextension_metadata(module: str) -> tuple[Any, list[dict[str, str]]]:
+    """Get the list of labextension paths associated with a Python package.
 
-    Returns a tuple of (the module path,             [{
+    Returns a tuple of (the imported module, [{
         'src': 'mockextension',
         'dest': '_mockdestination'
     }])
@@ -713,7 +718,8 @@ def _get_labextension_metadata(module: str) -> tuple[Any, list[dict[str, str]]]:
     Parameters
     ----------
     module : str
-        Importable Python module exposing the
+        Path to the extension source directory, containing a `pyproject.toml`
+        or legacy `setup.py`, whose Python package exposes the
         magic-named `_jupyter_labextension_paths` function
 
     """
@@ -723,14 +729,6 @@ def _get_labextension_metadata(module: str) -> tuple[Any, list[dict[str, str]]]:
         raise FileNotFoundError(msg)
 
     errors = []
-
-    # Check if the path is a valid labextension
-    try:
-        m = importlib.import_module(module)
-        if hasattr(m, "_jupyter_labextension_paths"):
-            return m, m._jupyter_labextension_paths()  # noqa: SLF001
-    except Exception as exc:  # noqa: BLE001
-        errors.append(exc)
 
     # Try to get the package name
     package = None
@@ -779,7 +777,7 @@ def _get_labextension_metadata(module: str) -> tuple[Any, list[dict[str, str]]]:
             m = importlib.import_module(package)
             if hasattr(m, "_jupyter_labextension_paths"):
                 return m, m._jupyter_labextension_paths()  # noqa: SLF001
-        except Exception as exc:  # noqa: BLE001, PERF203
+        except Exception as exc:  # noqa: BLE001
             errors.append(exc)
 
     msg = f"There is no labextension at {module}. Errors encountered: {errors}"
