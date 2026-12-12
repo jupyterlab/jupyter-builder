@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from subprocess import Popen, run
@@ -22,7 +23,6 @@ pytestmark = pytest.mark.slow
 WATCH_INITIAL_BUILD_TIMEOUT = 300
 WATCH_REBUILD_TIMEOUT = 180
 WATCH_POLL_INTERVAL = 0.2
-REQUIRED_STABLE_POLLS = 2
 
 
 def wait_for(condition, timeout, interval=0.2):
@@ -313,50 +313,41 @@ def assert_watch_rebuilds(extension_folder):
 
     assert index_ts_path.exists(), f"File {index_ts_path} does not exist!"
 
-    initial_files = list_files_in_static(static_dir)
     is_windows = platform.system() == "Windows"
 
     # Start in a new process group/session so the whole tree can be stopped.
     watch_process = Popen(
         ["jupyter-builder", "watch", str(extension_folder)],
         cwd=extension_folder,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+        errors="replace",
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if is_windows else 0,
         start_new_session=not is_windows,
     )
+    # The editable install that `watch` runs first also writes `static/`, so
+    # wait for the line that only the watcher prints after its own build.
+    watcher_built = threading.Event()
+
+    def _forward_output():
+        with watch_process.stdout:
+            for line in watch_process.stdout:
+                sys.stdout.write(line)
+                if "Watch Compilation finished" in line:
+                    watcher_built.set()
+
+    reader = threading.Thread(target=_forward_output, daemon=True)
+    reader.start()
 
     try:
-        # Wait until the watch process is running and its initial build has both
-        # written a remoteEntry bundle and settled across consecutive polls so we
-        # don't snapshot mid-emit (e.g. style.js landing before remoteEntry).
-        previous_files = None
-        stable_polls = 0
-
-        def _initial_build_settled():
-            nonlocal previous_files, stable_polls
-            if watch_process.poll() is not None:
-                return True
-            current_files = list_files_in_static(static_dir)
-            has_bundle = "style.js" in current_files and any(
-                name.startswith("remoteEntry.") for name in current_files
-            )
-            if not has_bundle or current_files == initial_files:
-                previous_files = None
-                stable_polls = 0
-                return False
-            if current_files == previous_files:
-                stable_polls += 1
-            else:
-                previous_files = current_files
-                stable_polls = 0
-            return stable_polls >= REQUIRED_STABLE_POLLS
-
-        initial_ready = wait_for(
-            _initial_build_settled,
+        wait_for(
+            lambda: watch_process.poll() is not None or watcher_built.is_set(),
             timeout=WATCH_INITIAL_BUILD_TIMEOUT,
             interval=WATCH_POLL_INTERVAL,
         )
         assert watch_process.poll() is None, "Watch process exited before the initial build!"
-        assert initial_ready, "Initial watch build did not stabilize before timeout!"
+        assert watcher_built.is_set(), "Initial watch build did not finish before timeout!"
         files_after_initial_build = list_files_in_static(static_dir)
 
         # Modify `src/index.ts` with a runtime token and compile `lib/` so the
@@ -390,6 +381,7 @@ def assert_watch_rebuilds(extension_folder):
 
     finally:
         stop_process_tree(watch_process)
+        reader.join(timeout=30)
 
 
 @pytest.mark.usefixtures("clean_watch_install")
