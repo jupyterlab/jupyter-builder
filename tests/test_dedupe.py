@@ -172,7 +172,8 @@ def _jlpm(project, *args):
     # The lockfile has every package, so Yarn does not need the registry.
     env = {**os.environ, "YARN_ENABLE_NETWORK": "0"}
     command = [sys.executable, "-m", "jupyter_builder.jlpm", *args]
-    return run(command, cwd=project, env=env, capture_output=True, text=True, check=False)
+    # Yarn writes UTF-8 even on Windows, such as the emoji after YN0048.
+    return run(command, cwd=project, env=env, capture_output=True, encoding="utf-8", check=False)
 
 
 def test_jlpm_dedupe_fewer_highest_check_does_not_write_the_lockfile(project):
