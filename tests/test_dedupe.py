@@ -172,7 +172,8 @@ def _jlpm(project, *args):
     # The lockfile has every package, so Yarn does not need the registry.
     env = {**os.environ, "YARN_ENABLE_NETWORK": "0"}
     command = [sys.executable, "-m", "jupyter_builder.jlpm", *args]
-    return run(command, cwd=project, env=env, capture_output=True, text=True, check=False)
+    # Yarn writes UTF-8 even on Windows, such as the emoji after YN0048.
+    return run(command, cwd=project, env=env, capture_output=True, encoding="utf-8", check=False)
 
 
 def test_jlpm_dedupe_fewer_highest_check_does_not_write_the_lockfile(project):
@@ -238,3 +239,57 @@ def test_jlpm_dedupe_fewer_highest_rejects_an_unknown_option_before_it_writes(pr
     assert result.returncode == 1
     assert (project / "yarn.lock").read_text() == LOCKFILE
     assert "but not --chekc" in result.stderr
+
+
+# A merge of two branches that each updated `b`, as git writes it.
+CONFLICTED_LOCKFILE = (
+    HEADER
+    + _workspace("a", "a", {"semver": "^7.5.2"})
+    + _workspace("root", ".", {"b": "^1.0.0", "semver": "7.8.5"})
+    + """
+"b@npm:^1.0.0":
+<<<<<<< HEAD
+  version: 1.0.1
+  resolution: "b@npm:1.0.1"
+  checksum: 101
+=======
+  version: 1.0.2
+  resolution: "b@npm:1.0.2"
+  checksum: 102
+>>>>>>> other
+  languageName: node
+  linkType: hard
+"""
+    + _entry("semver@npm:7.8.5", "7.8.5")
+    + _entry("semver@npm:^7.5.2", "7.8.6")
+)
+
+
+@pytest.fixture
+def conflicted_project(project):
+    dependencies = {"b": "^1.0.0", "semver": "7.8.5"}
+    (project / "package.json").write_text(
+        json.dumps({"name": "root", "workspaces": ["a"], "dependencies": dependencies}),
+    )
+    (project / "yarn.lock").write_text(CONFLICTED_LOCKFILE, newline="\n")
+    return project
+
+
+def test_jlpm_dedupe_fewer_highest_dedupes_after_yarn_fixes_merge_conflicts(conflicted_project):
+    result = _jlpm(conflicted_project, "dedupe", "-s", "fewerHighest", "--mode=update-lockfile")
+
+    assert result.returncode == 0
+    assert (conflicted_project / "yarn.lock").read_text() == (
+        HEADER
+        + _workspace("a", "a", {"semver": "^7.5.2"})
+        + _entry("b@npm:^1.0.0", "1.0.2")
+        + _workspace("root", ".", {"b": "^1.0.0", "semver": "7.8.5"})
+        + _entry("semver@npm:7.8.5, semver@npm:^7.5.2", "7.8.5")
+    )
+
+
+def test_jlpm_dedupe_fewer_highest_check_fails_on_merge_conflicts(conflicted_project):
+    result = _jlpm(conflicted_project, "dedupe", "--strategy", "fewerHighest", "--check")
+
+    assert result.returncode == 1
+    assert "has merge conflict markers" in result.stderr
