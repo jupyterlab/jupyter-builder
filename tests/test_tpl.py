@@ -228,6 +228,33 @@ def test_build_succeeds_without_dependencies_field(extension_folder):
     assert (folder_path / "package.json").exists()
 
 
+def test_build_is_independent_of_directory(built_extension, extension_folder, tmp_path, link_dir):
+    """Production builds from different directories emit identical output."""
+    other_folder = tmp_path / "other-ext"
+    shutil.copytree(
+        extension_folder,
+        other_folder,
+        symlinks=True,
+        ignore=shutil.ignore_patterns("node_modules"),
+    )
+    link_dir(built_extension / "node_modules", other_folder / "node_modules")
+
+    outputs = []
+    for folder in (extension_folder, other_folder):
+        run(["jupyter-builder", "build", str(folder)], cwd=folder, check=True)
+        out_dir = folder / "myextension/labextension"
+        outputs.append(
+            {
+                path.relative_to(out_dir).as_posix(): path.read_bytes()
+                for path in sorted(out_dir.rglob("*"))
+                if path.is_file()
+            },
+        )
+
+    assert set(outputs[0]) == set(outputs[1])
+    assert outputs[0] == outputs[1]
+
+
 def test_files_build_development(extension_folder):
     run(
         ["jupyter-builder", "build", "--development", "true", str(extension_folder)],
