@@ -217,9 +217,9 @@ def build_labextension(  # noqa: PLR0913, PLR0917
     """Build a labextension in the given path."""
     ext_path = str(Path(path).resolve())
 
-    module_federation_version = _normalize_module_federation_version(
-        module_federation_version,
-    )
+    # Before anything is downloaded, installed or linked, so that an unsupported
+    # request is refused without side effects.
+    mf_flag = _resolve_module_federation_flag(module_federation_version, ext_path)
 
     if core_path is not None:
         if logger:
@@ -249,8 +249,6 @@ def build_labextension(  # noqa: PLR0913, PLR0917
     else:
         core_flag = ["--core-package-file", core_package_file]
 
-    mf_flag = _module_federation_flag(module_federation_version, marker_pkg)
-
     node = _which_node_js()
     arguments = [node, builder, *core_flag, *mf_flag, ext_path]
     if static_url is not None:
@@ -276,9 +274,9 @@ def watch_labextension(  # noqa: PLR0913, PLR0917
     """Watch a labextension in a given path."""
     ext_path = str(Path(path).resolve())
 
-    module_federation_version = _normalize_module_federation_version(
-        module_federation_version,
-    )
+    # Before anything is downloaded, installed or linked, so that an unsupported
+    # request is refused without side effects.
+    mf_flag = _resolve_module_federation_flag(module_federation_version, ext_path)
 
     core_package_file = core_package_file or get_core_meta(
         core_version,
@@ -321,8 +319,6 @@ def watch_labextension(  # noqa: PLR0913, PLR0917
         core_flag = ["--core-path", _resolve_core_path_for_jupyterlab_builder(core_package_file)]
     else:
         core_flag = ["--core-package-file", core_package_file]
-
-    mf_flag = _module_federation_flag(module_federation_version, marker_pkg)
 
     node = _which_node_js()
     arguments = [node, builder, *core_flag, *mf_flag, "--watch", ext_path]
@@ -384,6 +380,23 @@ def _module_federation_flag(version: str | None, marker_pkg: str) -> list[str]:
         )
         raise ValueError(msg)
     return ["--module-federation-version", version]
+
+
+def _resolve_module_federation_flag(value: str | int | None, ext_path: str) -> list[str]:
+    """Validate a requested version against the extension and return the builder flag.
+
+    Only reads the extension's `package.json`, so it can run before the builder
+    is installed.
+    """
+    version = _normalize_module_federation_version(value)
+    if version is None:
+        return []
+    with (Path(ext_path) / "package.json").open() as fid:
+        marker_pkg, _ = _select_builder_marker(json.load(fid))
+    if marker_pkg is None:
+        # Not a Module Federation problem: `_ensure_builder` reports it.
+        return []
+    return _module_federation_flag(version, marker_pkg)
 
 
 # Minimum Node.js range required by `@rspack/core` when its own `engines.node`
