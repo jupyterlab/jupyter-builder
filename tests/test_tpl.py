@@ -255,6 +255,23 @@ def test_build_is_independent_of_directory(built_extension, extension_folder, tm
     assert outputs[0] == outputs[1]
 
 
+def test_build_with_custom_context(extension_folder):
+    """A `context` set by the custom config must not break the extension entries."""
+    (extension_folder / "custom.config.js").write_text(
+        "module.exports = { context: require('path').join(__dirname, 'src') };\n",
+    )
+    package_json_path = extension_folder / "package.json"
+    package_data = json.loads(package_json_path.read_text())
+    package_data["jupyterlab"]["rspackConfig"] = "custom.config.js"
+    package_json_path.write_text(json.dumps(package_data, indent=2))
+
+    run(["jupyter-builder", "build", str(extension_folder)], cwd=extension_folder, check=True)
+
+    output_dir = extension_folder / "myextension/labextension"
+    build_data = json.loads((output_dir / "package.json").read_text())["jupyterlab"]["_build"]
+    assert (output_dir / build_data["load"]).is_file()
+
+
 def test_files_build_development(extension_folder):
     run(
         ["jupyter-builder", "build", "--development", "true", str(extension_folder)],
