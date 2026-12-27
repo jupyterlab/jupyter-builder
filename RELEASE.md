@@ -51,12 +51,16 @@ npm publish --access public
 
 ## Updating the vendored Yarn bundle
 
-`jupyter_builder/yarn.js` is a prebuilt copy of the Yarn CLI, and its third-party
-license report is generated. Vendoring a new bundle is therefore a two-part
-change:
+`jupyter_builder/yarn.js` is the unmodified Yarn CLI that Yarn publishes, and its
+third-party license report is generated. Vendoring a new bundle is therefore a
+two-part change:
 
 1. Replace `jupyter_builder/yarn.js`, and update `packageManager` in `package.json`
-   and `BERRY_TAG` in `.github/workflows/verify-yarn-bundle.yml` to match.
+   and `BERRY_TAG` in `.github/workflows/verify-yarn-bundle.yml` to match:
+
+   ```bash
+   curl -fo jupyter_builder/yarn.js https://repo.yarnpkg.com/<new-yarn-version>/packages/yarnpkg-cli/bin/yarn.js
+   ```
 
 1. Regenerate the license report and commit the result:
 
@@ -68,7 +72,7 @@ change:
    turned on, and rewrites `THIRD_PARTY_LICENSES/yarn.js.third-party-licenses.json`,
    `THIRD_PARTY_LICENSES/yarn.js.LICENSE.txt` and the `license` SPDX expression in
    `pyproject.toml` from the one file list esbuild produces. It needs `node` and
-   `git`, and takes about half a minute.
+   `git`, and takes about a minute.
 
 Which packages Yarn bundles, and under which licenses, changes between Yarn
 releases, so skipping the regeneration leaves the distribution's license metadata
