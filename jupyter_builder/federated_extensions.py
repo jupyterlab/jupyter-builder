@@ -107,7 +107,9 @@ def develop_labextension(  # noqa: PLR0913, PLR0917, C901, PLR0912
         destination = Path(path).name
 
     full_dest = str(Path(labext) / destination)
-    if overwrite and os.path.lexists(full_dest):
+    # A dangling symlink is never worth keeping, so remove it even without `overwrite`
+    is_dangling = Path(full_dest).is_symlink() and not Path(full_dest).exists()
+    if is_dangling or (overwrite and os.path.lexists(full_dest)):
         if logger:
             logger.info("Removing: %s", full_dest)
         if Path(full_dest).is_dir() and not Path(full_dest).is_symlink():
