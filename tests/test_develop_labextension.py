@@ -68,6 +68,35 @@ def test_develop_labextension_replaces_broken_symlink(tmp_path):
     assert new_dest_path.resolve() == new_ext_dir.resolve()
 
 
+@pytest.mark.parametrize("is_dir", [True, False])
+def test_develop_labextension_copy_replaces_broken_symlink(tmp_path, is_dir):
+    src = tmp_path / "my_ext"
+    if is_dir:
+        src.mkdir()
+        (src / "package.json").write_text("{}")
+    else:
+        src.write_text("{}")
+
+    labext_dir = tmp_path / "labextensions"
+    labext_dir.mkdir()
+    old_target = tmp_path / "old_ext"
+    (labext_dir / "my_ext").symlink_to(old_target, target_is_directory=is_dir)
+
+    dest = Path(
+        develop_labextension(
+            str(src),
+            labextensions_dir=str(labext_dir),
+            destination="my_ext",
+            symlink=False,
+        ),
+    )
+    assert not dest.is_symlink()
+    copied = dest / "package.json" if is_dir else dest
+    assert copied.read_text() == "{}"
+    # The copy must not be written through the stale link
+    assert not old_target.exists()
+
+
 def test_develop_labextension_raises_when_destination_is_not_symlink(tmp_path):
     ext_dir = tmp_path / "my_ext"
     ext_dir.mkdir()
