@@ -29,7 +29,7 @@ def test_which_node_js_returns_symlink_path_unresolved(tmp_path):
 
 
 def _jlpm(project, *args):
-    env = {**os.environ, "YARN_ENABLE_NETWORK": "0"}
+    env = {**os.environ, "YARN_ENABLE_NETWORK": "0", "YARN_ENABLE_COLORS": "0"}
     command = [sys.executable, "-m", "jupyter_builder.jlpm", *args]
     return run(command, cwd=project, env=env, capture_output=True, encoding="utf-8", check=False)
 
