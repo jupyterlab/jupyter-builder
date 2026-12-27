@@ -59,9 +59,30 @@ function generateConfig({
 
   const outputPath = path.join(packagePath, data.jupyterlab['outputDir']);
   const staticPath = path.join(outputPath, 'static');
+  // Allow a custom Rspack config, and fall back to webpackConfig
+  let rspackConfigPath =
+    data.jupyterlab['rspackConfig'] || data.jupyterlab['webpackConfig'];
+  let rspackConfig: rspack.Configuration = {};
+
+  // Use the custom Rspack config only if the path to the config
+  // is specified in package.json (opt-in)
+  if (rspackConfigPath) {
+    rspackConfigPath = path.join(packagePath, rspackConfigPath);
+    if (fs.existsSync(rspackConfigPath)) {
+      rspackConfig = require(rspackConfigPath);
+    }
+  }
+
+  // Resolve symlinks to match require.resolve() when computing relative requests.
+  const root = fs.realpathSync(packagePath);
+  // The requests below are relative to the context, so a context set by the
+  // custom config has to be taken into account here.
+  const context = rspackConfig.context
+    ? fs.realpathSync(rspackConfig.context)
+    : root;
 
   // Handle the extension entry point and the lib entry point, if different
-  const index = require.resolve(packagePath);
+  const index = toRelativeRequest(context, require.resolve(root));
   const exposes: { [id: string]: string } = {
     './index': index
   };
@@ -70,20 +91,32 @@ function generateConfig({
   if (extension === true) {
     exposes['./extension'] = index;
   } else if (typeof extension === 'string') {
-    exposes['./extension'] = path.join(packagePath, extension);
+    exposes['./extension'] = toRelativeRequest(
+      context,
+      path.join(root, extension)
+    );
   }
 
   const mimeExtension = data.jupyterlab.mimeExtension;
   if (mimeExtension === true) {
     exposes['./mimeExtension'] = index;
   } else if (typeof mimeExtension === 'string') {
-    exposes['./mimeExtension'] = path.join(packagePath, mimeExtension);
+    exposes['./mimeExtension'] = toRelativeRequest(
+      context,
+      path.join(root, mimeExtension)
+    );
   }
 
   if (typeof data.styleModule === 'string') {
-    exposes['./style'] = path.join(packagePath, data.styleModule);
+    exposes['./style'] = toRelativeRequest(
+      context,
+      path.join(root, data.styleModule)
+    );
   } else if (typeof data.style === 'string') {
-    exposes['./style'] = path.join(packagePath, data.style);
+    exposes['./style'] = toRelativeRequest(
+      context,
+      path.join(root, data.style)
+    );
   }
   const coreData = JSON.parse(
     fs.readFileSync(corePackageFile, {
@@ -261,20 +294,6 @@ function generateConfig({
     }
   }
 
-  // Allow a custom Rspack config, and fall back to webpackConfig
-  let rspackConfigPath =
-    data.jupyterlab['rspackConfig'] || data.jupyterlab['webpackConfig'];
-  let rspackConfig = {};
-
-  // Use the custom Rspack config only if the path to the config
-  // is specified in package.json (opt-in)
-  if (rspackConfigPath) {
-    rspackConfigPath = path.join(packagePath, rspackConfigPath);
-    if (fs.existsSync(rspackConfigPath)) {
-      rspackConfig = require(rspackConfigPath);
-    }
-  }
-
   const plugins: NonNullable<rspack.Configuration['plugins']> = [
     new ModuleFederationPlugin({
       name: data.name,
@@ -332,6 +351,7 @@ function generateConfig({
       },
       rspackConfig,
       {
+        context,
         module: {
           rules
         }
@@ -351,6 +371,20 @@ function generateConfig({
     fs.writeFileSync(logPath, JSON.stringify(config, regExpReplacer, '  '));
   }
   return config;
+}
+
+function toRelativeRequest(from: string, target: string): string {
+  const relative = path.relative(from, target);
+  if (path.isAbsolute(relative)) {
+    return target;
+  }
+  const posixPath = relative.split(path.sep).join('/');
+  if (!posixPath) {
+    return '.';
+  }
+  return posixPath === '..' || posixPath.startsWith('../')
+    ? posixPath
+    : `./${posixPath}`;
 }
 
 export default generateConfig;
