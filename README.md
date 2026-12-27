@@ -69,7 +69,7 @@ jlpm build
 
 1. Add `--all` (or `--worktree`) to `jlpm workspaces foreach`, which requires it now.
 
-1. Require `jupyter-builder>=2` wherever the project uses it, including `build-system.requires` in `pyproject.toml`. Older versions of `jlpm` fail on the new settings.
+1. Require `jupyter-builder>=2` wherever the project uses it, including `build-system.requires` in `pyproject.toml`. Otherwise `pip install` can build the project with an older `jlpm`, which fails on the new settings or writes `yarn.lock` back in the old format.
 
 ## Advanced
 
