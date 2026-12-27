@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 from subprocess import run
@@ -70,6 +71,23 @@ def _use_local_builder(folder, tarball):
     package_json_path.write_text(json.dumps(package_data, indent=2))
 
 
+def _build_with_local_jlpm(folder):
+    """Make `pip install` build the extension with the `jlpm` of this checkout.
+
+    The template requires a released jupyter-builder, whose Yarn can write another
+    lockfile format than the `jlpm` that the tests run.
+    """
+    pyproject = folder / "pyproject.toml"
+    released = re.compile(r'"jupyter-builder\b[^"]*"')
+    text, count = released.subn(
+        f'"jupyter-builder @ {REPO_ROOT.as_uri()}"',
+        pyproject.read_text(encoding="utf-8"),
+        count=1,
+    )
+    assert count == 1, f"{pyproject} does not require jupyter-builder to build."
+    pyproject.write_text(text, encoding="utf-8")
+
+
 def _assert_local_builder_installed(folder):
     """Fail if the `resolutions` swap quietly fell back to the released builder.
 
@@ -129,6 +147,7 @@ def template_skeleton(tmp_path_factory):
         cwd=dest,
         check=True,
     )
+    _build_with_local_jlpm(dest)
     (dest / "yarn.lock").touch()
     return dest
 
