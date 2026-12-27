@@ -17,6 +17,8 @@ from ._dedupe import keep_fewer_versions
 HERE = str(Path(__file__).resolve().parent)
 YARN_PATH = str(Path(__file__).resolve().parent / "yarn.js")
 FEWER_HIGHEST = "fewerHighest"
+# Yarn fixes the merge conflicts of a lockfile with this marker on install (YN0048).
+_MERGE_CONFLICT_MARKER = "<<<<<<<"
 
 
 def _which_node_js(env: dict[str, str] | None = None) -> str:
@@ -114,7 +116,8 @@ def _find_lockfile(start: Path) -> Path | None:
 def _dedupe_fewer_highest(args: list[str]) -> int:
     """Keep fewer versions in the lockfile, then install, until no range moves.
 
-    With ``--check``, return 1 when a range would move, without running Yarn.
+    With ``--check``, return 1 when a range would move or the lockfile has merge
+    conflict markers, without running Yarn.
     """
     if _has_patterns(args):
         sys.stderr.write(f"jlpm: dedupe --strategy {FEWER_HIGHEST} takes no patterns\n")
@@ -131,7 +134,19 @@ def _dedupe_fewer_highest(args: list[str]) -> int:
     installed = False
     while True:
         lockfile = _find_lockfile(Path.cwd())
-        moves = [] if lockfile is None else _move_ranges(lockfile, write=not check, as_json=as_json)
+        moves: list[tuple[str, str, str]] = []
+        if lockfile is not None and _MERGE_CONFLICT_MARKER in lockfile.read_text(encoding="utf-8"):
+            if check:
+                sys.stderr.write(
+                    f"jlpm: {lockfile} has merge conflict markers; run jlpm install to fix them\n",
+                )
+                return 1
+            # Yarn cannot fix the conflicts once the pass has sorted the marker lines as entries.
+            sys.stderr.write(
+                f"jlpm: {lockfile} has merge conflict markers; installing to fix them first\n",
+            )
+        elif lockfile is not None:
+            moves = _move_ranges(lockfile, write=not check, as_json=as_json)
         if check:
             return 1 if moves else 0
         if installed and not moves:
