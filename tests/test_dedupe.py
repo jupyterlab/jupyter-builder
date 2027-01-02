@@ -16,8 +16,8 @@ HEADER = """\
 # Manual changes might be lost - proceed with caution!
 
 __metadata:
-  version: 6
-  cacheKey: 8
+  version: 10
+  cacheKey: 10c0
 """
 
 
@@ -27,14 +27,14 @@ def _entry(key, version, resolution=None):
 "{key}":
   version: {version}
   resolution: "{resolution}"
-  checksum: {version.replace(".", "")}
+  checksum: 10c0/{version.replace(".", "")}
   languageName: node
   linkType: hard
 """
 
 
 def _workspace(name, path, dependencies):
-    lines = "".join(f"    {dep}: {spec}\n" for dep, spec in dependencies.items())
+    lines = "".join(f'    {dep}: "npm:{spec}"\n' for dep, spec in dependencies.items())
     return f"""
 "{name}@workspace:{path}":
   version: 0.0.0-use.local
@@ -170,7 +170,8 @@ def project(tmp_path):
 
 def _jlpm(project, *args):
     # The lockfile has every package, so Yarn does not need the registry.
-    env = {**os.environ, "YARN_ENABLE_NETWORK": "0"}
+    # Yarn turns on the hardened mode in CI of public PRs, and it needs the network.
+    env = {**os.environ, "YARN_ENABLE_NETWORK": "0", "YARN_ENABLE_HARDENED_MODE": "0"}
     command = [sys.executable, "-m", "jupyter_builder.jlpm", *args]
     # Yarn writes UTF-8 even on Windows, such as the emoji after YN0048.
     return run(command, cwd=project, env=env, capture_output=True, encoding="utf-8", check=False)
@@ -241,37 +242,48 @@ def test_jlpm_dedupe_fewer_highest_rejects_an_unknown_option_before_it_writes(pr
     assert "but not --chekc" in result.stderr
 
 
-# A merge of two branches that each updated `b`, as git writes it.
-CONFLICTED_LOCKFILE = (
-    HEADER
-    + _workspace("a", "a", {"semver": "^7.5.2"})
-    + _workspace("root", ".", {"b": "^1.0.0", "semver": "7.8.5"})
-    + """
-"b@npm:^1.0.0":
-<<<<<<< HEAD
-  version: 1.0.1
-  resolution: "b@npm:1.0.1"
-  checksum: 101
-=======
-  version: 1.0.2
-  resolution: "b@npm:1.0.2"
-  checksum: 102
->>>>>>> other
-  languageName: node
-  linkType: hard
-"""
-    + _entry("semver@npm:7.8.5", "7.8.5")
-    + _entry("semver@npm:^7.5.2", "7.8.6")
-)
+def _lockfile_with_b(version):
+    return (
+        HEADER
+        + _workspace("a", "a", {"semver": "^7.5.2"})
+        + _entry("b@npm:^1.0.0", version)
+        + _workspace("root", ".", {"b": "^1.0.0", "semver": "7.8.5"})
+        + _entry("semver@npm:7.8.5", "7.8.5")
+        + _entry("semver@npm:^7.5.2", "7.8.6")
+    )
 
 
 @pytest.fixture
 def conflicted_project(project):
+    """Merge two branches that each updated `b`: Yarn reads both lockfiles from git."""
+
+    def git(*args, check=True):
+        config = [
+            "user.name=test",
+            "user.email=test",
+            "commit.gpgsign=false",
+            "core.autocrlf=false",
+        ]
+        options = [option for value in config for option in ("-c", value)]
+        run(["git", *options, *args], cwd=project, check=check, capture_output=True)
+
+    def commit(version):
+        (project / "yarn.lock").write_text(_lockfile_with_b(version), newline="\n")
+        git("add", "package.json", "a", "yarn.lock")
+        git("commit", "-m", version)
+
     dependencies = {"b": "^1.0.0", "semver": "7.8.5"}
     (project / "package.json").write_text(
         json.dumps({"name": "root", "workspaces": ["a"], "dependencies": dependencies}),
     )
-    (project / "yarn.lock").write_text(CONFLICTED_LOCKFILE, newline="\n")
+    git("init")
+    commit("1.0.0")
+    git("branch", "other")
+    commit("1.0.1")
+    git("checkout", "other")
+    commit("1.0.2")
+    git("merge", "-", check=False)
+    assert "<<<<<<< HEAD" in (project / "yarn.lock").read_text()
     return project
 
 

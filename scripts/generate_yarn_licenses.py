@@ -11,11 +11,11 @@ files listed in that metafile came from.
 
 The list esbuild produces is the bundle's own contents, which is not the same thing as
 the dependency closure of ``@yarnpkg/cli``, and the two differ in both directions.
-``@yarnpkg/pnp`` declares ``arg`` and ``resolve.exports`` as devDependencies while
-importing them from sources that are compiled in, so a closure walk misses code that
-ships. A closure also carries packages no bundle can contain: type-only ``@types/*``
-packages, ``tslib`` (esbuild inlines its own helpers rather than importing them), and
-dependencies that no source file imports at all.
+``@yarnpkg/pnp`` declares ``arg`` as a devDependency while importing it from sources
+that are compiled in, so a closure walk misses code that ships. A closure also carries
+packages no bundle can contain: type-only ``@types/*`` packages, ``tslib`` (esbuild
+inlines its own helpers rather than importing them), and dependencies that no source
+file imports at all.
 
 Three artifacts are written from that one file list, so they cannot drift apart:
 
@@ -30,9 +30,9 @@ Three artifacts are written from that one file list, so they cannot drift apart:
 
 Usage::
 
-    python scripts/generate_yarn_licenses.py 3.5.0
-    python scripts/generate_yarn_licenses.py 3.5.0 --berry-checkout /path/to/berry
-    python scripts/generate_yarn_licenses.py 3.5.0 --berry-checkout berry --metafile out.json
+    python scripts/generate_yarn_licenses.py 4.19.0
+    python scripts/generate_yarn_licenses.py 4.19.0 --berry-checkout /path/to/berry
+    python scripts/generate_yarn_licenses.py 4.19.0 --berry-checkout berry --metafile meta.json
 
 The last form reuses a metafile from a build that already happened, which is what CI
 does: ``.github/workflows/verify-yarn-bundle.yml`` rebuilds the bundle to compare its
@@ -56,31 +56,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-# The bundle vendored here is not a stock `@yarnpkg/cli` build: it additionally carries
-# the workspace-tools plugin, because `jlpm` exposes `yarn workspaces foreach`. This
-# mirrors the patch applied in .github/workflows/verify-yarn-bundle.yml, which verifies
-# the vendored bundle is byte-for-byte reproducible; the two must stay in step.
-EXTRA_BUNDLE_PLUGINS = ("@yarnpkg/plugin-workspace-tools",)
-
-# Berry 3.5.0 asks for `esbuild-wasm@^0.15.5`, and the version its lockfile resolves to
-# crashes on Node 18 and later. The workflow pins the same version for the same reason.
-ESBUILD_WASM_VERSION = "0.15.18"
-
-# The builder's esbuild call, and the two edits that make it write out the file list.
-# `metafile: true` does not change the bundle it emits, so the same build still serves
-# the byte-for-byte comparison the workflow makes.
-BUILDER_SOURCE = Path("packages/yarnpkg-builder/sources/commands/build/bundle.ts")
-BUILD_CALL_ANCHOR = "const res = await build({"
-MINIFY_ANCHOR = "minify: !this.noMinify,"
-# The loop appears twice, once per warning kind; the write goes in front of the first.
-WARNINGS_ANCHOR = "for (const warning of res.warnings) {"
-
-# Yarn maps every YARN_-prefixed variable onto a configuration key and aborts on the ones
-# it does not know, so the variable naming the metafile must not carry that prefix.
-METAFILE_ENV = "BUNDLE_METAFILE"
-METAFILE_WRITE = (
-    f"require('fs').writeFileSync(process.env.{METAFILE_ENV}, JSON.stringify(res.metafile));"
-)
+# Where Berry's builder writes esbuild's file list with `--metafile`.
+BUILD_METAFILE = Path("packages/yarnpkg-cli/bundles/yarn.meta.json")
 
 # An input inside a package taken from Yarn's cache. Both plain cache paths and the
 # `__virtual__/<hash>/<n>/` ones esbuild reports for virtual instances end in the same
@@ -163,28 +140,13 @@ def berry_tag(version: str) -> str:
     return f"@yarnpkg/cli/{version}"
 
 
-def patch_cli_manifest(checkout: Path) -> None:
-    """Add the extra plugins carried by the vendored bundle to the CLI manifest."""
-    manifest_path = checkout / "packages" / "yarnpkg-cli" / "package.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-
-    for plugin in EXTRA_BUNDLE_PLUGINS:
-        manifest["dependencies"][plugin] = "workspace:^"
-        bundled = manifest["@yarnpkg/builder"]["bundles"]["standard"]
-        if plugin not in bundled:
-            bundled.append(plugin)
-
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-
-
 def verify_checkout(checkout: Path, version: str) -> None:
     """Fail if a reused checkout cannot produce what a fresh clone would.
 
-    ``--berry-checkout`` skips both the clone and the CLI manifest patch, so the tree is
-    whatever the caller left there: it may sit at the wrong tag, or lack the extra
-    plugins the vendored bundle carries. Either would quietly yield a report that does
-    not describe ``jupyter_builder/yarn.js``. Checked before anything is built, so a
-    checkout that cannot give a faithful answer fails in seconds.
+    ``--berry-checkout`` skips the clone, so the tree is whatever the caller left there.
+    At the wrong tag it would quietly yield a report that does not describe
+    ``jupyter_builder/yarn.js``. Checked before anything is built, so a checkout that
+    cannot give a faithful answer fails in seconds.
     """
     tag = berry_tag(version)
     try:
@@ -200,50 +162,6 @@ def verify_checkout(checkout: Path, version: str) -> None:
             f"check out the tag, or drop --berry-checkout to clone"
         )
         raise RuntimeError(msg)
-
-    manifest_path = checkout / "packages" / "yarnpkg-cli" / "package.json"
-    dependencies = json.loads(manifest_path.read_text(encoding="utf-8"))["dependencies"]
-    absent = [p for p in EXTRA_BUNDLE_PLUGINS if p not in dependencies]
-    if absent:
-        msg = (
-            f"{manifest_path} does not depend on {', '.join(absent)}, which the vendored "
-            f"bundle carries, so the report would understate it. Apply the same patch "
-            f"patch_cli_manifest() makes, or drop --berry-checkout to clone"
-        )
-        raise RuntimeError(msg)
-
-
-def patch_builder_manifest(checkout: Path) -> None:
-    """Pin the esbuild build the bundler runs on, so it works on current Node."""
-    manifest_path = checkout / "packages" / "yarnpkg-builder" / "package.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["dependencies"]["esbuild"] = f"npm:esbuild-wasm@{ESBUILD_WASM_VERSION}"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-
-
-def patch_builder_metafile(checkout: Path) -> None:
-    """Make Berry's builder write esbuild's metafile to ``$BUNDLE_METAFILE``.
-
-    Also called from the workflow, so the build that checks the bundle's hash is the one
-    that produces the file list. Doing nothing when the patch is already applied keeps
-    that call safe to repeat.
-    """
-    path = Path(checkout) / BUILDER_SOURCE
-    source = path.read_text(encoding="utf-8")
-    if METAFILE_WRITE in source:
-        return
-
-    for anchor, expected in ((BUILD_CALL_ANCHOR, 1), (MINIFY_ANCHOR, 1), (WARNINGS_ANCHOR, 2)):
-        if source.count(anchor) != expected:
-            msg = (
-                f"{path} has {source.count(anchor)} occurrences of {anchor!r}, expected "
-                f"{expected}; upstream changed the builder and this patch needs rewriting"
-            )
-            raise RuntimeError(msg)
-
-    source = source.replace(MINIFY_ANCHOR, f"{MINIFY_ANCHOR}\n          metafile: true,", 1)
-    source = source.replace(WARNINGS_ANCHOR, f"{METAFILE_WRITE}\n        {WARNINGS_ANCHOR}", 1)
-    path.write_text(source, encoding="utf-8")
 
 
 def yarn(checkout: Path, args: list[str], env: dict[str, str] | None = None) -> None:
@@ -269,12 +187,11 @@ def install_build_deps(checkout: Path) -> None:
     )
 
 
-def build_bundle(checkout: Path, metafile: Path) -> None:
-    """Build the CLI bundle, writing esbuild's file list to ``metafile``."""
+def build_bundle(checkout: Path) -> None:
+    """Build the CLI bundle, writing esbuild's file list to ``BUILD_METAFILE``."""
     yarn(
         checkout,
-        ["workspace", "@yarnpkg/cli", "run", "build:cli", "--no-git-hash"],
-        {METAFILE_ENV: str(metafile.resolve())},
+        ["workspace", "@yarnpkg/cli", "run", "build:cli", "--no-git-hash", "--metafile"],
     )
 
 
@@ -365,7 +282,7 @@ def build_report(metafile: dict[str, Any], checkout: Path) -> tuple[dict[str, An
     """Build the license report from the file list esbuild produced.
 
     Every file esbuild resolved is counted, rather than only the ones it reports as
-    contributing bytes to the output. For this bundle the two sets are the same, and
+    contributing bytes to the output. For this bundle both give the same packages, and
     where they could differ, naming a package that was dropped is the safer mistake.
 
     Returns the report and the list of ``name@version`` entries with no license text,
@@ -500,12 +417,12 @@ def update_pyproject(path: Path, expression: str) -> str:
 def parse_args() -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("version", help="bundled Yarn version, e.g. 3.5.0")
+    parser.add_argument("version", help="bundled Yarn version, e.g. 4.19.0")
     parser.add_argument(
         "--berry-checkout",
         type=Path,
         help="reuse an existing Berry checkout at this path instead of cloning; "
-        "it must sit at the matching tag and carry the bundle's extra plugins",
+        "it must sit at the matching tag",
     )
     parser.add_argument(
         "--metafile",
@@ -551,18 +468,14 @@ def main() -> int:
             temp_dir = tempfile.mkdtemp(prefix="berry-licenses-")
             checkout = Path(temp_dir) / "berry"
             clone_berry(args.version, checkout)
-            patch_cli_manifest(checkout)
 
         metafile_path = args.metafile
         if metafile_path is None:
-            # Everything the build needs, applied to whichever checkout we ended up with.
             # The install runs every time rather than only when one is missing, so a tree
             # left over from an earlier run cannot answer for a manifest it predates.
-            patch_builder_manifest(checkout)
-            patch_builder_metafile(checkout)
             install_build_deps(checkout)
-            metafile_path = checkout / "metafile.json"
-            build_bundle(checkout, metafile_path)
+            build_bundle(checkout)
+            metafile_path = checkout / BUILD_METAFILE
 
         metafile = json.loads(metafile_path.read_text(encoding="utf-8"))
         commit = capture(["git", "rev-parse", "HEAD"], cwd=checkout)

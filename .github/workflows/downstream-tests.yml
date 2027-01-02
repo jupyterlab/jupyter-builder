@@ -49,6 +49,11 @@ jobs:
           '.resolutions["@jupyter/builder"] = $t' \
           downstream/package.json > tmp.json && mv tmp.json downstream/package.json
 
+        # Yarn 4 requires a flag that says which workspaces to run in. This does
+        # nothing once the downstream scripts pass one.
+        sed -i 's/workspaces foreach --exclude/workspaces foreach --all --exclude/' \
+          downstream/package.json
+
         echo "--- Patched resolution ---"
         jq '.resolutions["@jupyter/builder"]' downstream/package.json
 
@@ -60,7 +65,7 @@ jobs:
       working-directory: downstream
       continue-on-error: true
       run: |
-        jlpm workspaces foreach --parallel exec sh -c 'echo Hello from $PWD'
+        jlpm workspaces foreach --all --parallel exec sh -c 'echo Hello from $PWD'
 
     - name: Build ${{ matrix.name }}
       working-directory: downstream
@@ -69,8 +74,10 @@ jobs:
     - name: Build wheel
       working-directory: downstream
       run: |
-        pip install build
-        python -m build --wheel
+        # An isolated build would install the last release of jupyter-builder, whose
+        # Yarn cannot read the settings that this one wrote to `.yarnrc.yml`.
+        pip install build hatch-jupyter-builder
+        python -m build --wheel --no-isolation --skip-dependency-check
 
     - name: Upload wheel
       uses: actions/upload-artifact@v7

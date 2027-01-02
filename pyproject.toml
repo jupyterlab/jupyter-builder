@@ -9,7 +9,7 @@ build-backend = "hatchling.build"
 name = "jupyter_builder"
 description = "JupyterLab build tools"
 readme = "README.md"
-license = "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT"
+license = "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND BlueOak-1.0.0 AND ISC AND MIT"
 license-files = ["LICENSE", "THIRD_PARTY_LICENSES/*.txt", "THIRD_PARTY_LICENSES/*.json"]
 requires-python = ">=3.11"
 authors = [
