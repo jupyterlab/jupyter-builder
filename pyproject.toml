@@ -51,7 +51,7 @@ test = [
     "jsonschema",
 ]
 # Check ruff version is aligned with the one in .pre-commit-config.yaml
-dev = ["build", "mypy", "pre-commit", "hatch", "ruff==0.17.6"]
+dev = ["build", "mypy", "pre-commit", "hatch", "ruff==0.17.8"]
 
 [project.scripts]
 jupyter-builder = "jupyter_builder.main:main"
