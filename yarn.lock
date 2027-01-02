@@ -193,7 +193,7 @@ __metadata:
   resolution: "@jupyter/builder@workspace:."
   dependencies:
     "@eslint/js": ^10.0.1
-    "@jupyterlab/core-meta": ^4.6.6
+    "@jupyterlab/core-meta": ^4.7.0
     "@module-federation/runtime-tools": ^2.0.0
     "@rspack/core": ^2.3.7
     "@types/fs-extra": ^9.0.1
@@ -224,10 +224,10 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@jupyterlab/core-meta@npm:^4.6.6":
-  version: 4.6.6
-  resolution: "@jupyterlab/core-meta@npm:4.6.6"
-  checksum: 8c880c86ce51b4529fd5adfcd4f3bb1aacaf07a6f99ac7188c1173bdb97410675fe6b2dc606e16b8d8f867a473704c864ba5cd3b012a7f95c353e5a85ea8dabe
+"@jupyterlab/core-meta@npm:^4.7.0":
+  version: 4.7.0
+  resolution: "@jupyterlab/core-meta@npm:4.7.0"
+  checksum: 5ddf1f12c53111ee23634ec28c53042ad9347e060ade0b39ad4303791b24381f24f5851fb5345dfbe8448905fe3dd9033d4c481a2b3f5d2c13db4a2317ebf4b5
   languageName: node
   linkType: hard
 
